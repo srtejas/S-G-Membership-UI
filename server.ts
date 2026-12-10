@@ -172,7 +172,21 @@ const LOG_HEADERS = [
   'Staff Email',
 ];
 
-const NULL_TOKENS = new Set(['null', 'undefined', 'none', 'na', 'n/a', '-', '—', 'nan']);
+const NULL_TOKENS = new Set([
+  'null',
+  'undefined',
+  'none',
+  'na',
+  'n/a',
+  '-',
+  '—',
+  'nan',
+  '#error!',
+  '#value!',
+  '#name?',
+  '#ref!',
+  '#n/a',
+]);
 
 function cleanCell(val: unknown): string {
   if (val === null || val === undefined) return '';
@@ -462,7 +476,7 @@ async function loadGoogleSheetLedger(
         token,
         {
           method: 'POST',
-          body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data: headerPayloads }),
+          body: JSON.stringify({ valueInputOption: 'RAW', data: headerPayloads }),
         }
       );
     }
@@ -768,7 +782,7 @@ async function startServer() {
         const token = await getServiceAccountToken(cfg.creds);
         const range = encodeURIComponent(`'${current.meta.tabs.activeTitle}'!A:L`);
         await sheetsFetch(
-          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cfg.spreadsheetId)}/values/${range}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cfg.spreadsheetId)}/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
           token,
           {
             method: 'POST',
@@ -823,7 +837,7 @@ async function startServer() {
           `'${current.meta.tabs.activeTitle}'!A${rowNumber}:L${rowNumber}`
         );
         await sheetsFetch(
-          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cfg.spreadsheetId)}/values/${range}?valueInputOption=USER_ENTERED`,
+          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cfg.spreadsheetId)}/values/${range}?valueInputOption=RAW`,
           token,
           {
             method: 'PUT',
@@ -893,7 +907,7 @@ async function startServer() {
           `'${current.meta.tabs.activeTitle}'!A${rowNumber}:L${rowNumber}`
         );
         await sheetsFetch(
-          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cfg.spreadsheetId)}/values/${activeRange}?valueInputOption=USER_ENTERED`,
+          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cfg.spreadsheetId)}/values/${activeRange}?valueInputOption=RAW`,
           token,
           {
             method: 'PUT',
@@ -933,7 +947,7 @@ async function startServer() {
 
         const logRange = encodeURIComponent(`'${current.meta.tabs.logTitle}'!A:F`);
         await sheetsFetch(
-          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cfg.spreadsheetId)}/values/${logRange}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cfg.spreadsheetId)}/values/${logRange}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
           token,
           {
             method: 'POST',
@@ -1055,7 +1069,7 @@ async function startServer() {
 
         const expiredRange = encodeURIComponent(`'${current.meta.tabs.expiredTitle}'!A:I`);
         await sheetsFetch(
-          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cfg.spreadsheetId)}/values/${expiredRange}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cfg.spreadsheetId)}/values/${expiredRange}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
           token,
           {
             method: 'POST',
@@ -1157,7 +1171,7 @@ async function startServer() {
 
         const activeRange = encodeURIComponent(`'${current.meta.tabs.activeTitle}'!A:L`);
         await sheetsFetch(
-          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cfg.spreadsheetId)}/values/${activeRange}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cfg.spreadsheetId)}/values/${activeRange}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
           token,
           {
             method: 'POST',
@@ -1266,7 +1280,7 @@ async function startServer() {
           `'${current.meta.tabs.expiredTitle}'!A${rowNumber}:I${rowNumber}`
         );
         await sheetsFetch(
-          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cfg.spreadsheetId)}/values/${range}?valueInputOption=USER_ENTERED`,
+          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cfg.spreadsheetId)}/values/${range}?valueInputOption=RAW`,
           token,
           {
             method: 'PUT',
@@ -1338,7 +1352,7 @@ async function startServer() {
         const token = await getServiceAccountToken(cfg.creds);
         const range = encodeURIComponent(`'${current.meta.tabs.plansTitle}'!A2:F8`);
         await sheetsFetch(
-          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cfg.spreadsheetId)}/values/${range}?valueInputOption=USER_ENTERED`,
+          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cfg.spreadsheetId)}/values/${range}?valueInputOption=RAW`,
           token,
           {
             method: 'PUT',

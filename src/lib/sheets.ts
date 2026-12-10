@@ -451,6 +451,8 @@ function looksLikeHeaderRow(row: unknown[] | undefined): boolean {
     joined.includes('phone') ||
     joined.includes('whatsapp') ||
     joined.includes('mobile') ||
+    /\bmob\b/.test(joined) ||
+    /\bph\b/.test(joined) ||
     joined.includes('plan') ||
     joined.includes('member id') ||
     joined.includes('expiry') ||
@@ -458,7 +460,88 @@ function looksLikeHeaderRow(row: unknown[] | undefined): boolean {
   );
 }
 
-function resolveActiveColumnMap(headerRow: unknown[] | undefined): {
+function findHeaderRowIndex(rows: unknown[][]): number {
+  const limit = Math.min(5, rows.length);
+  for (let i = 0; i < limit; i++) {
+    if (looksLikeHeaderRow(rows[i])) return i;
+  }
+  return -1;
+}
+
+function findPhoneColumnIndex(headers: string[]): number | undefined {
+  const findCol = (matcher: (h: string) => boolean): number | undefined => {
+    const idx = headers.findIndex(matcher);
+    return idx >= 0 ? idx : undefined;
+  };
+
+  return (
+    findCol(
+      (h) =>
+        !h.includes('note') &&
+        (h.includes('whatsapp') || h === 'wa' || h.includes('wa no') || h.includes('wa num') || h.includes('w/a'))
+    ) ??
+    findCol((h) => !h.includes('note') && (h.includes('phone') || h.includes('mobile'))) ??
+    findCol(
+      (h) =>
+        !h.includes('note') &&
+        (/\bmob\b/.test(h) ||
+          /\bph\b/.test(h) ||
+          h.startsWith('ph.') ||
+          h.startsWith('ph ') ||
+          /\btel\b/.test(h) ||
+          h.includes('telephone') ||
+          h.includes('cell'))
+    ) ??
+    findCol(
+      (h) =>
+        !h.includes('note') &&
+        !h.includes('person') &&
+        !h.includes('name') &&
+        !h.includes('id') &&
+        h.includes('contact')
+    ) ??
+    findCol(
+      (h) =>
+        !h.includes('note') &&
+        !h.includes('id') &&
+        !h.includes('member') &&
+        !h.includes('session') &&
+        !h.includes('hour') &&
+        !h.includes('slot') &&
+        !h.includes('row') &&
+        !h.includes('serial') &&
+        !h.includes('s.no') &&
+        (h === 'number' || h.endsWith(' number') || h.endsWith(' no') || h.endsWith(' no.'))
+    )
+  );
+}
+
+function inferPhoneColumnFromSampleRows(
+  rows: unknown[][],
+  usedIndices: Set<number>,
+  maxCols: number
+): number | undefined {
+  const sample = rows.slice(0, 15);
+  for (let col = 0; col < maxCols; col++) {
+    if (usedIndices.has(col)) continue;
+    let phoneLikeCount = 0;
+    for (const row of sample) {
+      const val = cleanCell(row?.[col]);
+      if (!val) continue;
+      const digits = val.replace(/[^0-9]/g, '');
+      if (digits.length >= 10 && digits.length <= 14 && !val.includes('-20')) {
+        phoneLikeCount += 1;
+      }
+    }
+    if (phoneLikeCount > 0) return col;
+  }
+  return undefined;
+}
+
+function resolveActiveColumnMap(
+  headerRow: unknown[] | undefined,
+  sampleDataRows: unknown[][] = []
+): {
   colMap: Record<string, number>;
   colCount: number;
   hasHeaderRow: boolean;
@@ -480,14 +563,7 @@ function resolveActiveColumnMap(headerRow: unknown[] | undefined): {
   const detected: Partial<Record<string, number>> = {
     id: findCol((h) => h === 'id' || h.includes('member id') || h.includes('membership id')),
     name: findCol((h) => h === 'name' || h.includes('full name') || h.includes('member name')),
-    phone: findCol(
-      (h) =>
-        !h.includes('note') &&
-        (h.includes('whatsapp') ||
-          h.includes('phone') ||
-          h.includes('mobile') ||
-          h.includes('contact'))
-    ),
+    phone: findPhoneColumnIndex(headers),
     planSlot: findCol((h) => h.includes('slot')),
     planName: findCol(
       (h) =>
@@ -516,6 +592,15 @@ function resolveActiveColumnMap(headerRow: unknown[] | undefined): {
   const usedIndices = new Set(
     Object.values(detected).filter((v): v is number => typeof v === 'number')
   );
+
+  if (typeof detected.phone !== 'number' && sampleDataRows.length > 0) {
+    const inferred = inferPhoneColumnFromSampleRows(sampleDataRows, usedIndices, headers.length);
+    if (typeof inferred === 'number') {
+      detected.phone = inferred;
+      usedIndices.add(inferred);
+    }
+  }
+
   const colMap: Record<string, number> = {};
   const keys = Object.keys(DEFAULT_ACTIVE_COL_MAP);
   let nextFallback = headers.length;
@@ -539,7 +624,10 @@ function resolveActiveColumnMap(headerRow: unknown[] | undefined): {
   return { colMap, colCount: maxIdx + 1, hasHeaderRow: true };
 }
 
-function resolveExpiredColumnMap(headerRow: unknown[] | undefined): {
+function resolveExpiredColumnMap(
+  headerRow: unknown[] | undefined,
+  sampleDataRows: unknown[][] = []
+): {
   colMap: Record<string, number>;
   colCount: number;
   hasHeaderRow: boolean;
@@ -561,14 +649,7 @@ function resolveExpiredColumnMap(headerRow: unknown[] | undefined): {
   const detected: Partial<Record<string, number>> = {
     id: findCol((h) => h === 'id' || h.includes('member id') || h.includes('membership id')),
     name: findCol((h) => h === 'name' || h.includes('full name') || h.includes('member name')),
-    phone: findCol(
-      (h) =>
-        !h.includes('note') &&
-        (h.includes('whatsapp') ||
-          h.includes('phone') ||
-          h.includes('mobile') ||
-          h.includes('contact'))
-    ),
+    phone: findPhoneColumnIndex(headers),
     lastPlanName: findCol((h) => h.includes('plan')),
     sessionsCompleted: findCol(
       (h) => h.includes('completed') || h.includes('sessions') || h.includes('hours')
@@ -582,6 +663,15 @@ function resolveExpiredColumnMap(headerRow: unknown[] | undefined): {
   const usedIndices = new Set(
     Object.values(detected).filter((v): v is number => typeof v === 'number')
   );
+
+  if (typeof detected.phone !== 'number' && sampleDataRows.length > 0) {
+    const inferred = inferPhoneColumnFromSampleRows(sampleDataRows, usedIndices, headers.length);
+    if (typeof inferred === 'number') {
+      detected.phone = inferred;
+      usedIndices.add(inferred);
+    }
+  }
+
   const colMap: Record<string, number> = {};
   const keys = Object.keys(DEFAULT_EXPIRED_COL_MAP);
   let nextFallback = headers.length;
@@ -661,9 +751,13 @@ export async function loadWorkbookData(
     });
   }
 
-  const activeHeaderRow = valuesByKey.active[0];
-  const activeLayout = resolveActiveColumnMap(activeHeaderRow);
-  const activeStartIdx = activeLayout.hasHeaderRow || looksLikeHeaderRow(activeHeaderRow) ? 1 : 0;
+  const activeHeaderIdx = findHeaderRowIndex(valuesByKey.active);
+  const activeHeaderRow = activeHeaderIdx >= 0 ? valuesByKey.active[activeHeaderIdx] : undefined;
+  const activeStartIdx = activeHeaderIdx >= 0 ? activeHeaderIdx + 1 : 0;
+  const activeLayout = resolveActiveColumnMap(
+    activeHeaderRow,
+    valuesByKey.active.slice(activeStartIdx)
+  );
 
   const activeMembers: ActiveMember[] = valuesByKey.active
     .slice(activeStartIdx)
@@ -699,10 +793,13 @@ export async function loadWorkbookData(
     })
     .filter((item): item is ActiveMember => item !== null);
 
-  const expiredHeaderRow = valuesByKey.expired[0];
-  const expiredLayout = resolveExpiredColumnMap(expiredHeaderRow);
-  const expiredStartIdx =
-    expiredLayout.hasHeaderRow || looksLikeHeaderRow(expiredHeaderRow) ? 1 : 0;
+  const expiredHeaderIdx = findHeaderRowIndex(valuesByKey.expired);
+  const expiredHeaderRow = expiredHeaderIdx >= 0 ? valuesByKey.expired[expiredHeaderIdx] : undefined;
+  const expiredStartIdx = expiredHeaderIdx >= 0 ? expiredHeaderIdx + 1 : 0;
+  const expiredLayout = resolveExpiredColumnMap(
+    expiredHeaderRow,
+    valuesByKey.expired.slice(expiredStartIdx)
+  );
 
   const expiredMembers: ExpiredMember[] = valuesByKey.expired
     .slice(expiredStartIdx)
@@ -944,7 +1041,9 @@ function buildActiveRowValues(
   const colCount = Math.max(meta.tabs.activeColumnCount ?? 12, 12, existingRow?.length ?? 0);
   const row: (string | number)[] = Array.from({ length: colCount }, (_, i) => {
     const val = existingRow?.[i];
-    return typeof val === 'number' || typeof val === 'string' ? val : '';
+    if (typeof val === 'number') return val;
+    if (typeof val === 'string') return NULL_TOKENS.has(val.trim().toLowerCase()) ? '' : val;
+    return '';
   });
   row[c.id] = member.id;
   row[c.name] = member.name;
@@ -970,7 +1069,9 @@ function buildExpiredRowValues(
   const colCount = Math.max(meta.tabs.expiredColumnCount ?? 9, 9, existingRow?.length ?? 0);
   const row: (string | number)[] = Array.from({ length: colCount }, (_, i) => {
     const val = existingRow?.[i];
-    return typeof val === 'number' || typeof val === 'string' ? val : '';
+    if (typeof val === 'number') return val;
+    if (typeof val === 'string') return NULL_TOKENS.has(val.trim().toLowerCase()) ? '' : val;
+    return '';
   });
   row[c.id] = member.id;
   row[c.name] = member.name;
@@ -984,6 +1085,66 @@ function buildExpiredRowValues(
   return row;
 }
 
+async function getNextWritableRow(
+  token: string,
+  spreadsheetId: string,
+  tabTitle: string,
+  defaultHeaders: string[],
+  kind: 'active' | 'expired'
+): Promise<{
+  nextRowNumber: number;
+  colMap: Record<string, number>;
+  colCount: number;
+}> {
+  const safeId = encodeURIComponent(spreadsheetId);
+  const readRange = encodeURIComponent(`'${tabTitle}'!A1:Z`);
+  const data = await sheetsFetch<{ values?: unknown[][] }>(
+    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${readRange}`,
+    token
+  );
+  const rows = data.values ?? [];
+
+  if (rows.length === 0) {
+    const lastHeaderCol = columnLetter(defaultHeaders.length - 1);
+    const headerRange = encodeURIComponent(`'${tabTitle}'!A1:${lastHeaderCol}1`);
+    await sheetsFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${headerRange}?valueInputOption=RAW`,
+      token,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ values: [defaultHeaders] }),
+      }
+    );
+    return {
+      nextRowNumber: 2,
+      colMap: kind === 'active' ? { ...DEFAULT_ACTIVE_COL_MAP } : { ...DEFAULT_EXPIRED_COL_MAP },
+      colCount: defaultHeaders.length,
+    };
+  }
+
+  const headerIdx = findHeaderRowIndex(rows);
+  const headerRow = headerIdx >= 0 ? rows[headerIdx] : undefined;
+  const startIdx = headerIdx >= 0 ? headerIdx + 1 : 0;
+  const layout =
+    kind === 'active'
+      ? resolveActiveColumnMap(headerRow, rows.slice(startIdx))
+      : resolveExpiredColumnMap(headerRow, rows.slice(startIdx));
+
+  let lastNonEmptyRow1Based = headerIdx >= 0 ? headerIdx + 1 : 0;
+  for (let i = 0; i < rows.length; i++) {
+    const hasContent = (rows[i] ?? []).some((cell) => cleanCell(cell) !== '');
+    if (hasContent) {
+      lastNonEmptyRow1Based = i + 1;
+    }
+  }
+
+  return {
+    nextRowNumber: Math.max(headerIdx >= 0 ? headerIdx + 2 : 1, lastNonEmptyRow1Based + 1),
+    colMap: layout.colMap,
+    colCount: layout.colCount,
+  };
+}
+
 export async function addActiveMember(
   token: string,
   meta: WorkbookMeta,
@@ -991,14 +1152,31 @@ export async function addActiveMember(
 ): Promise<void> {
   const activeTab = requireTab(meta.tabs.activeTitle, 'Active Members');
   const safeId = encodeURIComponent(meta.spreadsheetId);
-  const rowValues = buildActiveRowValues(member, meta);
+  const target = await getNextWritableRow(
+    token,
+    meta.spreadsheetId,
+    activeTab,
+    ACTIVE_HEADERS,
+    'active'
+  );
+  const liveMeta: WorkbookMeta = {
+    ...meta,
+    tabs: {
+      ...meta.tabs,
+      activeColMap: target.colMap,
+      activeColumnCount: target.colCount,
+    },
+  };
+  const rowValues = buildActiveRowValues(member, liveMeta);
   const lastCol = columnLetter(rowValues.length - 1);
-  const range = encodeURIComponent(`'${activeTab}'!A:${lastCol}`);
+  const range = encodeURIComponent(
+    `'${activeTab}'!A${target.nextRowNumber}:${lastCol}${target.nextRowNumber}`
+  );
   await sheetsFetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
+    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${range}?valueInputOption=RAW`,
     token,
     {
-      method: 'POST',
+      method: 'PUT',
       body: JSON.stringify({
         values: [rowValues],
       }),
@@ -1149,6 +1327,22 @@ export async function moveMembersToExpired(
 
   const today = todayISO();
   const safeId = encodeURIComponent(meta.spreadsheetId);
+  const target = await getNextWritableRow(
+    token,
+    meta.spreadsheetId,
+    expiredTab,
+    EXPIRED_HEADERS,
+    'expired'
+  );
+  const liveMeta: WorkbookMeta = {
+    ...meta,
+    tabs: {
+      ...meta.tabs,
+      expiredColMap: target.colMap,
+      expiredColumnCount: target.colCount,
+    },
+  };
+
   const expiredRows = items.map(({ member, reason }) =>
     buildExpiredRowValues(
       {
@@ -1162,17 +1356,19 @@ export async function moveMembersToExpired(
         reason,
         notes: member.notes,
       },
-      meta
+      liveMeta
     )
   );
+  const startRow = target.nextRowNumber;
+  const endRow = startRow + expiredRows.length - 1;
   const lastCol = columnLetter((expiredRows[0]?.length ?? 9) - 1);
-  const expiredRange = encodeURIComponent(`'${expiredTab}'!A:${lastCol}`);
+  const expiredRange = encodeURIComponent(`'${expiredTab}'!A${startRow}:${lastCol}${endRow}`);
 
   await sheetsFetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${expiredRange}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
+    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${expiredRange}?valueInputOption=RAW`,
     token,
     {
-      method: 'POST',
+      method: 'PUT',
       body: JSON.stringify({
         values: expiredRows,
       }),
@@ -1201,7 +1397,7 @@ export async function moveMembersToExpired(
   );
 
   return items.map(({ member, reason }, i) => ({
-    rowNumber: i + 2,
+    rowNumber: startRow + i,
     id: member.id,
     name: member.name,
     phone: formatPhoneWithPlus91(member.phone),

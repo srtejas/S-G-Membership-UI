@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   AlertTriangle,
@@ -108,6 +108,11 @@ export default function App() {
   } | null>(null);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const workbookMetaRef = useRef<WorkbookMeta | null>(null);
+
+  useEffect(() => {
+    workbookMetaRef.current = workbookMeta;
+  }, [workbookMeta]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -126,12 +131,21 @@ export default function App() {
     return false;
   }, []);
 
+  const runWithToken = useCallback(
+    async <T,>(initialToken: string, op: (token: string) => Promise<T>): Promise<T> => {
+      return op(initialToken);
+    },
+    []
+  );
+
   const loadWorkbook = useCallback(
     async (token: string, spreadsheetId: string) => {
       setLoadingWorkbook(true);
       setSyncError(null);
       try {
-        const data = await loadWorkbookData(token, spreadsheetId);
+        const data = await runWithToken(token, (freshToken) =>
+          loadWorkbookData(freshToken, spreadsheetId)
+        );
         localStorage.setItem(ACTIVE_SHEET_STORAGE_KEY, data.meta.spreadsheetId);
         setWorkbookMeta(data.meta);
         setActiveMembers(data.activeMembers);
@@ -152,7 +166,7 @@ export default function App() {
         setLoadingWorkbook(false);
       }
     },
-    [handleAuthFailure]
+    [handleAuthFailure, runWithToken]
   );
 
   const getPreferredSpreadsheetId = useCallback(() => {
@@ -165,7 +179,8 @@ export default function App() {
         setUser(signedInUser);
         setNeedsAuth(false);
         setAuthReady(true);
-        if (!workbookMeta) {
+        setAuthError(null);
+        if (!workbookMetaRef.current) {
           void loadWorkbook(token, getPreferredSpreadsheetId()).catch(() => undefined);
         }
       },
@@ -176,13 +191,13 @@ export default function App() {
       }
     );
     return () => unsubscribe();
-  }, [getPreferredSpreadsheetId, loadWorkbook, workbookMeta]);
+  }, [getPreferredSpreadsheetId, loadWorkbook]);
 
-  const handleLogin = async () => {
+  const handleLogin = async (selectAccount = false) => {
     setIsLoggingIn(true);
     setAuthError(null);
     try {
-      const result = await googleSignIn();
+      const result = await googleSignIn({ selectAccount });
       if (result) {
         setUser(result.user);
         setNeedsAuth(false);
@@ -219,8 +234,16 @@ export default function App() {
     return token;
   }, []);
 
+  const ensureTokenAsync = useCallback(async (): Promise<string | null> => {
+    const current = getAccessToken();
+    if (current) return current;
+    setNeedsAuth(true);
+    setAuthError('Please sign in with Google to sync changes with Google Sheets.');
+    return null;
+  }, []);
+
   const handleRefreshSync = async () => {
-    const token = requireToken();
+    const token = await ensureTokenAsync();
     if (!token) return;
     const targetId = workbookMeta?.spreadsheetId || getPreferredSpreadsheetId();
     try {
@@ -246,8 +269,10 @@ export default function App() {
       confirmLabel: 'Initialize Tabs',
       onConfirm: async () => {
         try {
-          await initializeMissingTabs(token, workbookMeta);
-          await loadWorkbook(token, workbookMeta.spreadsheetId);
+          await runWithToken(token, async (freshToken) => {
+            await initializeMissingTabs(freshToken, workbookMeta);
+            await loadWorkbook(freshToken, workbookMeta.spreadsheetId);
+          });
           showToast('Initialized Slide & Glide tabs in Google Sheet');
         } catch (err) {
           handleAuthFailure(err);
@@ -272,8 +297,10 @@ export default function App() {
       confirmLabel: 'Create Google Sheet',
       onConfirm: async () => {
         try {
-          const meta = await createMembershipWorkbook(token, customTitle);
-          await loadWorkbook(token, meta.spreadsheetId);
+          await runWithToken(token, async (freshToken) => {
+            const meta = await createMembershipWorkbook(freshToken, customTitle);
+            await loadWorkbook(freshToken, meta.spreadsheetId);
+          });
           showToast('Created Membership Ledger in Google Sheets');
         } catch (err) {
           handleAuthFailure(err);
@@ -284,7 +311,7 @@ export default function App() {
   };
 
   const handleConnectSpreadsheetId = async (spreadsheetId: string) => {
-    const token = requireToken();
+    const token = await ensureTokenAsync();
     if (!token) return;
     await loadWorkbook(token, spreadsheetId);
     showToast('Connected to Google Sheet');
@@ -294,20 +321,23 @@ export default function App() {
     member: ActiveMember,
     sessionsUsedCount: number
   ) => {
-    const token = requireToken();
+    const token = await ensureTokenAsync();
     if (!token || !workbookMeta) {
       throw new Error('Google Sheets session not available. Please sign in again.');
     }
 
     try {
-      const updated = await logMemberSession(
-        token,
-        workbookMeta,
-        member,
-        user?.email ?? 'Staff',
-        sessionsUsedCount
-      );
-      await loadWorkbook(token, workbookMeta.spreadsheetId);
+      const updated = await runWithToken(token, async (freshToken) => {
+        const res = await logMemberSession(
+          freshToken,
+          workbookMeta,
+          member,
+          user?.email ?? 'Staff',
+          sessionsUsedCount
+        );
+        await loadWorkbook(freshToken, workbookMeta.spreadsheetId);
+        return res;
+      });
       setLoggingMember(null);
       setWhatsappState({ member: updated, justLogged: true });
       showToast(
@@ -340,10 +370,13 @@ export default function App() {
       tone: 'danger',
       onConfirm: async () => {
         try {
-          const moved = await moveMembersToExpired(token, workbookMeta, [
-            { member, reason },
-          ]);
-          await loadWorkbook(token, workbookMeta.spreadsheetId);
+          const moved = await runWithToken(token, async (freshToken) => {
+            const res = await moveMembersToExpired(freshToken, workbookMeta, [
+              { member, reason },
+            ]);
+            await loadWorkbook(freshToken, workbookMeta.spreadsheetId);
+            return res;
+          });
           setWhatsappState(null);
           setFollowupState({ members: moved, justMoved: true });
           showToast(`Moved ${member.name} to Expired Members`);
@@ -374,15 +407,18 @@ export default function App() {
       tone: 'danger',
       onConfirm: async () => {
         try {
-          const moved = await moveMembersToExpired(
-            token,
-            workbookMeta,
-            overdueList.map((member) => ({
-              member,
-              reason: suggestExpiryReason(member),
-            }))
-          );
-          await loadWorkbook(token, workbookMeta.spreadsheetId);
+          const moved = await runWithToken(token, async (freshToken) => {
+            const res = await moveMembersToExpired(
+              freshToken,
+              workbookMeta,
+              overdueList.map((member) => ({
+                member,
+                reason: suggestExpiryReason(member),
+              }))
+            );
+            await loadWorkbook(freshToken, workbookMeta.spreadsheetId);
+            return res;
+          });
           setFollowupState({ members: moved, justMoved: true });
           showToast(
             `Moved ${moved.length} member${moved.length === 1 ? '' : 's'} to Expired`
@@ -416,8 +452,10 @@ export default function App() {
         confirmLabel: 'Add Member',
         onConfirm: async () => {
           try {
-            await addActiveMember(token, workbookMeta, payload.data);
-            await loadWorkbook(token, workbookMeta.spreadsheetId);
+            await runWithToken(token, async (freshToken) => {
+              await addActiveMember(freshToken, workbookMeta, payload.data);
+              await loadWorkbook(freshToken, workbookMeta.spreadsheetId);
+            });
             setMemberFormMode(null);
             showToast(`Added ${payload.data.name} to Active Members`);
           } catch (err) {
@@ -441,11 +479,13 @@ export default function App() {
         confirmLabel: 'Save Changes',
         onConfirm: async () => {
           try {
-            await updateActiveMember(token, workbookMeta, {
-              ...payload.data,
-              rowNumber: rowNum,
+            await runWithToken(token, async (freshToken) => {
+              await updateActiveMember(freshToken, workbookMeta, {
+                ...payload.data,
+                rowNumber: rowNum,
+              });
+              await loadWorkbook(freshToken, workbookMeta.spreadsheetId);
             });
-            await loadWorkbook(token, workbookMeta.spreadsheetId);
             setMemberFormMode(null);
             showToast(`Updated ${payload.data.name}`);
           } catch (err) {
@@ -468,8 +508,15 @@ export default function App() {
         confirmLabel: 'Renew Membership',
         onConfirm: async () => {
           try {
-            await renewExpiredMember(token, workbookMeta, expiredTarget, payload.data);
-            await loadWorkbook(token, workbookMeta.spreadsheetId);
+            await runWithToken(token, async (freshToken) => {
+              await renewExpiredMember(
+                freshToken,
+                workbookMeta,
+                expiredTarget,
+                payload.data
+              );
+              await loadWorkbook(freshToken, workbookMeta.spreadsheetId);
+            });
             setMemberFormMode(null);
             setCurrentView('active');
             showToast(`Renewed ${payload.data.name}`);
@@ -497,8 +544,10 @@ export default function App() {
       confirmLabel: 'Save Changes',
       onConfirm: async () => {
         try {
-          await updateExpiredMember(token, workbookMeta, updated);
-          await loadWorkbook(token, workbookMeta.spreadsheetId);
+          await runWithToken(token, async (freshToken) => {
+            await updateExpiredMember(freshToken, workbookMeta, updated);
+            await loadWorkbook(freshToken, workbookMeta.spreadsheetId);
+          });
           setEditingExpiredMember(null);
           showToast(`Updated expired entry for ${updated.name}`);
         } catch (err) {
@@ -534,15 +583,17 @@ export default function App() {
       confirmLabel: 'Save to Google Sheets',
       onConfirm: async () => {
         try {
-          await savePlansAndTemplate(
-            token,
-            workbookMeta,
-            nextPlans,
-            nextTemplate,
-            nextExpiryTemplate,
-            nextFollowupEmail
-          );
-          await loadWorkbook(token, workbookMeta.spreadsheetId);
+          await runWithToken(token, async (freshToken) => {
+            await savePlansAndTemplate(
+              freshToken,
+              workbookMeta,
+              nextPlans,
+              nextTemplate,
+              nextExpiryTemplate,
+              nextFollowupEmail
+            );
+            await loadWorkbook(freshToken, workbookMeta.spreadsheetId);
+          });
           showToast('Saved plans and WhatsApp templates');
         } catch (err) {
           handleAuthFailure(err);
@@ -620,9 +671,17 @@ export default function App() {
           </div>
 
           {user?.email && (
-            <p className="mt-3 text-center text-xs text-[#736A8A]">
-              Last signed in as {user.email} — re-authorize to connect to Google Sheets.
-            </p>
+            <div className="mt-3 text-center text-xs text-[#736A8A]">
+              <p>Signed in as {user.email} — click below to connect to Google Sheets.</p>
+              <button
+                type="button"
+                onClick={() => void handleLogin(true)}
+                disabled={isLoggingIn}
+                className="mt-1 font-medium text-[#DB2777] hover:underline disabled:opacity-50"
+              >
+                Use a different Google account
+              </button>
+            </div>
           )}
 
           {authError && (
@@ -633,7 +692,7 @@ export default function App() {
 
           <div className="mt-5">
             <GoogleSignInButton
-              onClick={handleLogin}
+              onClick={() => void handleLogin(false)}
               disabled={isLoggingIn}
               label={isLoggingIn ? 'Connecting to Google...' : 'Sign in with Google'}
             />

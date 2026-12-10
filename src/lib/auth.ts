@@ -1,8 +1,10 @@
 import { initializeApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
   User,
 } from 'firebase/auth';
@@ -23,17 +25,33 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
-
-const provider = new GoogleAuthProvider();
-for (const scope of SCOPES) {
-  provider.addScope(scope);
-}
-provider.setCustomParameters({
-  prompt: 'select_account',
-});
+void setPersistence(auth, browserLocalPersistence).catch(() => undefined);
 
 let isSigningIn = false;
+// Strictly in-memory token cache (never persisted to localStorage/sessionStorage).
 let cachedAccessToken: string | null = null;
+let cachedTokenExpiresAt = 0;
+
+function buildGoogleProvider(options?: {
+  selectAccount?: boolean;
+  loginHint?: string | null;
+}): GoogleAuthProvider {
+  const provider = new GoogleAuthProvider();
+  for (const scope of SCOPES) {
+    provider.addScope(scope);
+  }
+  const params: Record<string, string> = {};
+  if (options?.selectAccount) {
+    params.prompt = 'select_account';
+  }
+  if (options?.loginHint && !options?.selectAccount) {
+    params.login_hint = options.loginHint;
+  }
+  if (Object.keys(params).length > 0) {
+    provider.setCustomParameters(params);
+  }
+  return provider;
+}
 
 export function initAuth(
   onAuthSuccess: (user: User, token: string) => void,
@@ -41,35 +59,50 @@ export function initAuth(
 ) {
   return onAuthStateChanged(auth, (user) => {
     if (user) {
-      if (cachedAccessToken) {
+      if (cachedAccessToken && Date.now() < cachedTokenExpiresAt - 60_000) {
         onAuthSuccess(user, cachedAccessToken);
       } else if (!isSigningIn) {
         cachedAccessToken = null;
+        cachedTokenExpiresAt = 0;
         onNeedsAuth(user);
       }
     } else {
       cachedAccessToken = null;
+      cachedTokenExpiresAt = 0;
       onNeedsAuth(null);
     }
   });
 }
 
-export async function googleSignIn(): Promise<{ user: User; accessToken: string } | null> {
+// Must be called from a direct user button click to avoid browser popup blocking.
+export async function googleSignIn(options?: {
+  selectAccount?: boolean;
+}): Promise<{ user: User; accessToken: string } | null> {
   isSigningIn = true;
   try {
+    const provider = buildGoogleProvider({
+      selectAccount: options?.selectAccount,
+      loginHint: options?.selectAccount ? null : auth.currentUser?.email,
+    });
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
       throw new Error('Google did not return a spreadsheet access token. Please try again.');
     }
     cachedAccessToken = credential.accessToken;
+    cachedTokenExpiresAt = Date.now() + 55 * 60 * 1000;
     return { user: result.user, accessToken: cachedAccessToken };
   } catch (err) {
     const code = (err as { code?: string } | null)?.code;
     if (code === 'auth/unauthorized-domain') {
       const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
       throw new Error(
-        `Domain "${host}" is not authorized in Firebase Authentication yet. Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains.`
+        `Domain "${host}" is not authorized in Firebase Authentication yet. Add "${host}" in Firebase Console (project ${firebaseConfig.projectId}) → Authentication → Settings → Authorized domains.`
+      );
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error(
+        'Sign-in popup was blocked by your browser. Allow popups for this site and click Sign in with Google again.'
       );
     }
     throw err;
@@ -79,14 +112,19 @@ export async function googleSignIn(): Promise<{ user: User; accessToken: string 
 }
 
 export function getAccessToken(): string | null {
-  return cachedAccessToken;
+  if (cachedAccessToken && Date.now() < cachedTokenExpiresAt - 60_000) {
+    return cachedAccessToken;
+  }
+  return null;
 }
 
 export function clearAccessToken(): void {
   cachedAccessToken = null;
+  cachedTokenExpiresAt = 0;
 }
 
 export async function logout(): Promise<void> {
   cachedAccessToken = null;
+  cachedTokenExpiresAt = 0;
   await auth.signOut();
 }

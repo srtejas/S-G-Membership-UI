@@ -118,9 +118,19 @@ export function MemberFormModal({
     }
   };
 
+  const handlePhoneInputChange = (rawValue: string) => {
+    const digitsOnly = rawValue.replace(/[^0-9]/g, '');
+    if (digitsOnly.length > 10) {
+      setLocalPhone(extractIndianLocalDigits(digitsOnly));
+    } else {
+      setLocalPhone(digitsOnly);
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const digits = localPhone.replace(/[^0-9]/g, '');
+    const rawDigits = localPhone.replace(/[^0-9]/g, '');
+    const digits = rawDigits.length > 10 ? extractIndianLocalDigits(rawDigits) : rawDigits;
 
     if (!memberId.trim()) {
       setFormError('Member ID is mandatory.');
@@ -252,12 +262,9 @@ export function MemberFormModal({
                   id="member-phone"
                   type="tel"
                   inputMode="numeric"
-                  maxLength={10}
                   required
                   value={localPhone}
-                  onChange={(e) =>
-                    setLocalPhone(e.target.value.replace(/[^0-9]/g, '').slice(0, 10))
-                  }
+                  onChange={(e) => handlePhoneInputChange(e.target.value)}
                   placeholder="9876543210"
                   className="min-h-10 w-full bg-transparent px-3 font-mono text-sm text-[#1F1A38] focus:outline-none"
                 />
