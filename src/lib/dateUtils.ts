@@ -1,0 +1,212 @@
+import { ActiveMember, MemberHealthStatus, PlanConfig } from '../types/membership';
+
+export function todayISO(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function addDaysISO(baseDateISO: string, days: number): string {
+  if (!baseDateISO) return '';
+  const parsed = new Date(`${baseDateISO}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return '';
+  parsed.setDate(parsed.getDate() + Math.max(0, days));
+  const year = parsed.getFullYear();
+  const month = String(parsed.getMonth() + 1).padStart(2, '0');
+  const day = String(parsed.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function addMonthsISO(baseDateISO: string, months: number): string {
+  if (!baseDateISO) return '';
+  const parsed = new Date(`${baseDateISO}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return '';
+  const originalDay = parsed.getDate();
+  parsed.setDate(1);
+  parsed.setMonth(parsed.getMonth() + Math.max(0, months));
+  const lastDayOfTargetMonth = new Date(
+    parsed.getFullYear(),
+    parsed.getMonth() + 1,
+    0
+  ).getDate();
+  parsed.setDate(Math.min(originalDay, lastDayOfTargetMonth));
+  const year = parsed.getFullYear();
+  const month = String(parsed.getMonth() + 1).padStart(2, '0');
+  const day = String(parsed.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function computePlanEndDate(startDateISO: string, plan: PlanConfig): string {
+  if (!startDateISO || plan.durationValue <= 0) return '';
+  if (plan.durationUnit === 'months') {
+    return addMonthsISO(startDateISO, plan.durationValue);
+  }
+  return addDaysISO(startDateISO, plan.durationValue);
+}
+
+export function daysRemaining(expiryISO: string): number | null {
+  if (!expiryISO) return null;
+  const expiry = new Date(`${expiryISO}T00:00:00`);
+  if (Number.isNaN(expiry.getTime())) return null;
+  const today = new Date(`${todayISO()}T00:00:00`);
+  const diffMs = expiry.getTime() - today.getTime();
+  return Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+}
+
+export function isPastEndDate(expiryISO: string): boolean {
+  const days = daysRemaining(expiryISO);
+  return days !== null && days < 0;
+}
+
+export function normalizeDateISO(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  const str = String(raw).trim();
+  if (!str || ['null', 'undefined', 'none', 'na', 'n/a', '-', '—', 'nan'].includes(str.toLowerCase())) {
+    return '';
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+
+  // Handle DD/MM/YYYY or DD-MM-YYYY (common in India)
+  const dmy = str.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (dmy) {
+    const first = Number(dmy[1]);
+    const second = Number(dmy[2]);
+    const year = Number(dmy[3]);
+    // Assume DD/MM/YYYY unless second > 12 (MM/DD/YYYY)
+    const day = second > 12 ? second : first;
+    const month = second > 12 ? first : second;
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+
+  const parsed = new Date(str);
+  if (!Number.isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
+    const d = String(parsed.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return str;
+}
+
+export function formatDisplayDate(dateISO: string): string {
+  if (!dateISO || dateISO.toLowerCase() === 'null' || dateISO.toLowerCase() === 'undefined') {
+    return '—';
+  }
+  const normalized = normalizeDateISO(dateISO);
+  const parsed = new Date(`${normalized}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return dateISO;
+  return parsed.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+export function getSessionsLeft(
+  member: Pick<ActiveMember, 'sessionsTotal' | 'sessionsUsed'>
+): number {
+  return Math.max(0, Math.round((member.sessionsTotal - member.sessionsUsed) * 100) / 100);
+}
+
+export function getMemberHealthStatus(member: ActiveMember): MemberHealthStatus {
+  const sessionsLeft = getSessionsLeft(member);
+  const daysLeft = daysRemaining(member.expiryDate);
+
+  const sessionsExhausted =
+    (member.trackingMode === 'Sessions' || member.trackingMode === 'Both') &&
+    member.sessionsTotal > 0 &&
+    sessionsLeft <= 0;
+
+  const dateExpired = daysLeft !== null && daysLeft < 0;
+
+  if (sessionsExhausted || dateExpired) {
+    return 'Ready to Expire';
+  }
+
+  const lowSessions =
+    (member.trackingMode === 'Sessions' || member.trackingMode === 'Both') &&
+    member.sessionsTotal > 0 &&
+    sessionsLeft <= 2;
+
+  const expiringSoon = daysLeft !== null && daysLeft <= 5;
+
+  if (lowSessions || expiringSoon) {
+    return 'Low Balance';
+  }
+
+  return 'Active';
+}
+
+export function suggestExpiryReason(member: ActiveMember): string {
+  const daysLeft = daysRemaining(member.expiryDate);
+  const sessionsLeft = getSessionsLeft(member);
+  if (daysLeft !== null && daysLeft < 0) {
+    return 'End Date Reached';
+  }
+  if (
+    (member.trackingMode === 'Sessions' || member.trackingMode === 'Both') &&
+    member.sessionsTotal > 0 &&
+    sessionsLeft <= 0
+  ) {
+    return 'Hours Completed';
+  }
+  return 'Moved by Staff';
+}
+
+const NULL_TOKENS = new Set([
+  'null',
+  'undefined',
+  'none',
+  'na',
+  'n/a',
+  '-',
+  '—',
+  'nan',
+  '#error!',
+  '#value!',
+  '#name?',
+  '#ref!',
+  '#n/a',
+]);
+
+export function sanitizePhoneRaw(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  const str = String(raw).trim();
+  if (!str || NULL_TOKENS.has(str.toLowerCase())) return '';
+  return str;
+}
+
+/**
+ * Extracts the 10-digit Indian mobile number from any stored phone value.
+ */
+export function extractIndianLocalDigits(phone: unknown): string {
+  const clean = sanitizePhoneRaw(phone);
+  if (!clean) return '';
+  let digits = clean.replace(/[^0-9]/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('0091') && digits.length >= 14) {
+    digits = digits.slice(4);
+  } else if (digits.startsWith('91') && digits.length >= 12) {
+    digits = digits.slice(2);
+  } else if (digits.startsWith('0') && digits.length === 11) {
+    digits = digits.slice(1);
+  }
+  return digits.slice(0, 10);
+}
+
+/**
+ * Formats a phone number cleanly with mandatory +91 country code.
+ * Never returns "null" or "undefined".
+ */
+export function formatPhoneWithPlus91(phone: unknown): string {
+  const local = extractIndianLocalDigits(phone);
+  if (!local) return '';
+  if (local.length === 10) {
+    return `+91 ${local.slice(0, 5)} ${local.slice(5)}`;
+  }
+  return `+91 ${local}`;
+}

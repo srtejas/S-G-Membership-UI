@@ -1,0 +1,1121 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { User } from 'firebase/auth';
+import {
+  AlertTriangle,
+  Archive,
+  BarChart3,
+  Check,
+  ExternalLink,
+  FileSpreadsheet,
+  History,
+  LogOut,
+  Plus,
+  RefreshCw,
+  SlidersHorizontal,
+  Users,
+} from 'lucide-react';
+import {
+  ActiveMember,
+  ConfirmRequest,
+  ExpiredMember,
+  PlanConfig,
+  SessionLogEntry,
+  WorkbookMeta,
+} from './types/membership';
+import {
+  clearAccessToken,
+  getAccessToken,
+  googleSignIn,
+  initAuth,
+  logout,
+} from './lib/auth';
+import {
+  addActiveMember,
+  createMembershipWorkbook,
+  DEFAULT_EXPIRY_WHATSAPP_TEMPLATE,
+  DEFAULT_FOLLOWUP_EMAIL,
+  DEFAULT_PLANS,
+  DEFAULT_SPREADSHEET_ID,
+  DEFAULT_WHATSAPP_TEMPLATE,
+  generateMemberId,
+  initializeMissingTabs,
+  loadWorkbookData,
+  logMemberSession,
+  moveMembersToExpired,
+  renewExpiredMember,
+  savePlansAndTemplate,
+  SheetsAuthError,
+  updateActiveMember,
+  updateExpiredMember,
+} from './lib/sheets';
+import {
+  getMemberHealthStatus,
+  suggestExpiryReason,
+} from './lib/dateUtils';
+import { GoogleSignInButton } from './components/GoogleSignInButton';
+import { ConfirmMutationModal } from './components/ConfirmMutationModal';
+import { WorkbookSetupCard } from './components/WorkbookSetupCard';
+import { DashboardView } from './components/DashboardView';
+import { ActiveMembersTable } from './components/ActiveMembersTable';
+import { ExpiredMembersTable } from './components/ExpiredMembersTable';
+import { MemberFormModal, MemberFormMode } from './components/MemberFormModal';
+import { EditExpiredMemberModal } from './components/EditExpiredMemberModal';
+import { LogSessionModal } from './components/LogSessionModal';
+import { WhatsAppDrawer } from './components/WhatsAppDrawer';
+import { FollowUpReminderModal } from './components/FollowUpReminderModal';
+import { PlansSettingsView } from './components/PlansSettingsView';
+import { SessionLogView } from './components/SessionLogView';
+
+type ActiveView = 'dashboard' | 'active' | 'expired' | 'plans' | 'log';
+
+const ACTIVE_SHEET_STORAGE_KEY = 'sg_active_spreadsheet_id';
+const LOGO_SRC = '/assets/aistudio/Raw_logo_1771e965.png';
+const SHEET_OWNER_EMAIL = 'tejas09.ravi@gmail.com';
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [needsAuth, setNeedsAuth] = useState(true);
+  const [authReady, setAuthReady] = useState(false);
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [logoError, setLogoError] = useState(false);
+
+  const [workbookMeta, setWorkbookMeta] = useState<WorkbookMeta | null>(null);
+  const [showWorkbookPicker, setShowWorkbookPicker] = useState(false);
+  const [loadingWorkbook, setLoadingWorkbook] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  const [activeMembers, setActiveMembers] = useState<ActiveMember[]>([]);
+  const [expiredMembers, setExpiredMembers] = useState<ExpiredMember[]>([]);
+  const [plans, setPlans] = useState<PlanConfig[]>(DEFAULT_PLANS);
+  const [whatsappTemplate, setWhatsappTemplate] = useState(DEFAULT_WHATSAPP_TEMPLATE);
+  const [expiryTemplate, setExpiryTemplate] = useState(DEFAULT_EXPIRY_WHATSAPP_TEMPLATE);
+  const [followupEmail, setFollowupEmail] = useState(DEFAULT_FOLLOWUP_EMAIL);
+  const [recentLogs, setRecentLogs] = useState<SessionLogEntry[]>([]);
+
+  const [currentView, setCurrentView] = useState<ActiveView>('dashboard');
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
+  const [memberFormMode, setMemberFormMode] = useState<MemberFormMode | null>(null);
+  const [editingExpiredMember, setEditingExpiredMember] = useState<ExpiredMember | null>(null);
+  const [loggingMember, setLoggingMember] = useState<ActiveMember | null>(null);
+  const [whatsappState, setWhatsappState] = useState<{
+    member: ActiveMember;
+    justLogged: boolean;
+  } | null>(null);
+  const [followupState, setFollowupState] = useState<{
+    members: ExpiredMember[];
+    justMoved: boolean;
+  } | null>(null);
+
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => {
+      setToastMessage((prev) => (prev === msg ? null : prev));
+    }, 3500);
+  }, []);
+
+  const handleAuthFailure = useCallback((err: unknown) => {
+    if (err instanceof SheetsAuthError) {
+      clearAccessToken();
+      setNeedsAuth(true);
+      setAuthError(err.message);
+      return true;
+    }
+    return false;
+  }, []);
+
+  const loadWorkbook = useCallback(
+    async (token: string, spreadsheetId: string) => {
+      setLoadingWorkbook(true);
+      setSyncError(null);
+      try {
+        const data = await loadWorkbookData(token, spreadsheetId);
+        localStorage.setItem(ACTIVE_SHEET_STORAGE_KEY, data.meta.spreadsheetId);
+        setWorkbookMeta(data.meta);
+        setActiveMembers(data.activeMembers);
+        setExpiredMembers(data.expiredMembers);
+        setPlans(data.plans);
+        setWhatsappTemplate(data.whatsappTemplate);
+        setExpiryTemplate(data.expiryTemplate);
+        setFollowupEmail(data.followupEmail);
+        setRecentLogs(data.recentLogs);
+        setShowWorkbookPicker(false);
+      } catch (err) {
+        if (!handleAuthFailure(err)) {
+          setSyncError(err instanceof Error ? err.message : 'Unable to load Google Sheet.');
+          setShowWorkbookPicker(true);
+        }
+        throw err;
+      } finally {
+        setLoadingWorkbook(false);
+      }
+    },
+    [handleAuthFailure]
+  );
+
+  const getPreferredSpreadsheetId = useCallback(() => {
+    return localStorage.getItem(ACTIVE_SHEET_STORAGE_KEY) || DEFAULT_SPREADSHEET_ID;
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = initAuth(
+      (signedInUser, token) => {
+        setUser(signedInUser);
+        setNeedsAuth(false);
+        setAuthReady(true);
+        if (!workbookMeta) {
+          void loadWorkbook(token, getPreferredSpreadsheetId()).catch(() => undefined);
+        }
+      },
+      (signedOutOrNoTokenUser) => {
+        setUser(signedOutOrNoTokenUser);
+        setNeedsAuth(true);
+        setAuthReady(true);
+      }
+    );
+    return () => unsubscribe();
+  }, [getPreferredSpreadsheetId, loadWorkbook, workbookMeta]);
+
+  const handleLogin = async () => {
+    setIsLoggingIn(true);
+    setAuthError(null);
+    try {
+      const result = await googleSignIn();
+      if (result) {
+        setUser(result.user);
+        setNeedsAuth(false);
+        const targetId = workbookMeta?.spreadsheetId || getPreferredSpreadsheetId();
+        await loadWorkbook(result.accessToken, targetId).catch(() => undefined);
+      }
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : 'Google Sign-In failed. Please try again.'
+      );
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await logout();
+    setUser(null);
+    setNeedsAuth(true);
+    setWorkbookMeta(null);
+    setActiveMembers([]);
+    setExpiredMembers([]);
+    setRecentLogs([]);
+    setSyncError(null);
+  };
+
+  const requireToken = useCallback((): string | null => {
+    const token = getAccessToken();
+    if (!token) {
+      setNeedsAuth(true);
+      setAuthError('Please sign in with Google to sync changes with Google Sheets.');
+      return null;
+    }
+    return token;
+  }, []);
+
+  const handleRefreshSync = async () => {
+    const token = requireToken();
+    if (!token) return;
+    const targetId = workbookMeta?.spreadsheetId || getPreferredSpreadsheetId();
+    try {
+      await loadWorkbook(token, targetId);
+      showToast('Synced latest rows from Google Sheets');
+    } catch {
+      // handled in loadWorkbook
+    }
+  };
+
+  const handleRequestInitializeTabs = () => {
+    const token = requireToken();
+    if (!token || !workbookMeta || workbookMeta.missingTabs.length === 0) return;
+
+    setConfirmRequest({
+      title: 'Initialize Slide & Glide tabs in this Google Sheet?',
+      description: `This will add the missing tabs to "${workbookMeta.title}" and populate column headers and the 4 default plans.`,
+      details: [
+        `Target sheet: ${workbookMeta.title}`,
+        `Tabs to add: ${workbookMeta.missingTabs.join(', ')}`,
+        'Plans populated: Lite (1 mo), Standard (10 / 3 mo), Plus (20 / 6 mo), Premier (365 days)',
+      ],
+      confirmLabel: 'Initialize Tabs',
+      onConfirm: async () => {
+        try {
+          await initializeMissingTabs(token, workbookMeta);
+          await loadWorkbook(token, workbookMeta.spreadsheetId);
+          showToast('Initialized Slide & Glide tabs in Google Sheet');
+        } catch (err) {
+          handleAuthFailure(err);
+          throw err;
+        }
+      },
+    });
+  };
+
+  const handleRequestCreateWorkbook = (customTitle: string) => {
+    const token = requireToken();
+    if (!token) return;
+    setConfirmRequest({
+      title: 'Create new Google Sheet workbook?',
+      description:
+        'This creates a new spreadsheet in your Google account with four formatted tabs ready for staff tracking.',
+      details: [
+        `Spreadsheet name: ${customTitle}`,
+        'Tabs: Active Members, Expired Members, Plans, Session Log',
+        'Plans configured: Lite (1 mo), Standard (10 / 3 mo), Plus (20 / 6 mo), Premier (365 days)',
+      ],
+      confirmLabel: 'Create Google Sheet',
+      onConfirm: async () => {
+        try {
+          const meta = await createMembershipWorkbook(token, customTitle);
+          await loadWorkbook(token, meta.spreadsheetId);
+          showToast('Created Membership Ledger in Google Sheets');
+        } catch (err) {
+          handleAuthFailure(err);
+          throw err;
+        }
+      },
+    });
+  };
+
+  const handleConnectSpreadsheetId = async (spreadsheetId: string) => {
+    const token = requireToken();
+    if (!token) return;
+    await loadWorkbook(token, spreadsheetId);
+    showToast('Connected to Google Sheet');
+  };
+
+  const handleConfirmLogSession = async (
+    member: ActiveMember,
+    sessionsUsedCount: number
+  ) => {
+    const token = requireToken();
+    if (!token || !workbookMeta) {
+      throw new Error('Google Sheets session not available. Please sign in again.');
+    }
+
+    try {
+      const updated = await logMemberSession(
+        token,
+        workbookMeta,
+        member,
+        user?.email ?? 'Staff',
+        sessionsUsedCount
+      );
+      await loadWorkbook(token, workbookMeta.spreadsheetId);
+      setLoggingMember(null);
+      setWhatsappState({ member: updated, justLogged: true });
+      showToast(
+        `Logged ${sessionsUsedCount} hr${sessionsUsedCount === 1 ? '' : 's'} for ${member.name}`
+      );
+    } catch (err) {
+      handleAuthFailure(err);
+      throw err;
+    }
+  };
+
+  const handleMoveToExpiredRequest = (member: ActiveMember) => {
+    const token = requireToken();
+    if (!token || !workbookMeta) return;
+    const reason = suggestExpiryReason(member);
+
+    setConfirmRequest({
+      title: `Move ${member.name} to Expired Members?`,
+      description:
+        'This appends the member to Expired Members, removes them from Active Members, and prepares the follow-up reminder for ' +
+        followupEmail +
+        '.',
+      details: [
+        `Member: ${member.name} (${member.id})`,
+        `Plan: ${member.planName} (${member.sessionsUsed} hrs completed)`,
+        `Reason recorded: ${reason}`,
+        `Prepares follow-up reminder with WhatsApp template for ${followupEmail}`,
+      ],
+      confirmLabel: 'Move to Expired',
+      tone: 'danger',
+      onConfirm: async () => {
+        try {
+          const moved = await moveMembersToExpired(token, workbookMeta, [
+            { member, reason },
+          ]);
+          await loadWorkbook(token, workbookMeta.spreadsheetId);
+          setWhatsappState(null);
+          setFollowupState({ members: moved, justMoved: true });
+          showToast(`Moved ${member.name} to Expired Members`);
+        } catch (err) {
+          handleAuthFailure(err);
+          throw err;
+        }
+      },
+    });
+  };
+
+  const handleMoveAllOverdueRequest = (overdueList: ActiveMember[]) => {
+    const token = requireToken();
+    if (!token || !workbookMeta || overdueList.length === 0) return;
+
+    setConfirmRequest({
+      title: `Move ${overdueList.length} expired member${
+        overdueList.length === 1 ? '' : 's'
+      } to Expired Members?`,
+      description:
+        'All selected members will be moved to the Expired Members sheet and a follow-up reminder will be prepared for ' +
+        followupEmail +
+        '.',
+      details: overdueList.map(
+        (m) => `${m.name} (${m.id}) · ${m.planName} · Ended ${m.expiryDate}`
+      ),
+      confirmLabel: 'Move & Prepare Reminder',
+      tone: 'danger',
+      onConfirm: async () => {
+        try {
+          const moved = await moveMembersToExpired(
+            token,
+            workbookMeta,
+            overdueList.map((member) => ({
+              member,
+              reason: suggestExpiryReason(member),
+            }))
+          );
+          await loadWorkbook(token, workbookMeta.spreadsheetId);
+          setFollowupState({ members: moved, justMoved: true });
+          showToast(
+            `Moved ${moved.length} member${moved.length === 1 ? '' : 's'} to Expired`
+          );
+        } catch (err) {
+          handleAuthFailure(err);
+          throw err;
+        }
+      },
+    });
+  };
+
+  const handleMemberFormSubmit = (payload: {
+    kind: 'add' | 'edit' | 'renew';
+    rowNumber?: number;
+    expiredMember?: ExpiredMember;
+    data: Omit<ActiveMember, 'rowNumber'>;
+  }) => {
+    const token = requireToken();
+    if (!token || !workbookMeta) return;
+
+    if (payload.kind === 'add') {
+      setConfirmRequest({
+        title: `Add ${payload.data.name} to Active Members?`,
+        description: 'This appends a new member row to your Active Members Google Sheet tab.',
+        details: [
+          `Member ID: ${payload.data.id}`,
+          `WhatsApp: ${payload.data.phone}`,
+          `Plan: ${payload.data.planName} (${payload.data.startDate} to ${payload.data.expiryDate})`,
+        ],
+        confirmLabel: 'Add Member',
+        onConfirm: async () => {
+          try {
+            await addActiveMember(token, workbookMeta, payload.data);
+            await loadWorkbook(token, workbookMeta.spreadsheetId);
+            setMemberFormMode(null);
+            showToast(`Added ${payload.data.name} to Active Members`);
+          } catch (err) {
+            handleAuthFailure(err);
+            throw err;
+          }
+        },
+      });
+    } else if (payload.kind === 'edit' && payload.rowNumber) {
+      const rowNum = payload.rowNumber;
+      setConfirmRequest({
+        title: `Save changes for ${payload.data.name}?`,
+        description: `This updates row ${rowNum} in the Active Members Google Sheet tab.`,
+        details: [
+          `Member ID: ${payload.data.id} · Phone: ${payload.data.phone}`,
+          `Plan: ${payload.data.planName} (${payload.data.startDate} to ${payload.data.expiryDate})`,
+          payload.data.trackingMode !== 'Duration'
+            ? `Hours used: ${payload.data.sessionsUsed} of ${payload.data.sessionsTotal} hrs`
+            : `Tracking: ${payload.data.trackingMode}`,
+        ],
+        confirmLabel: 'Save Changes',
+        onConfirm: async () => {
+          try {
+            await updateActiveMember(token, workbookMeta, {
+              ...payload.data,
+              rowNumber: rowNum,
+            });
+            await loadWorkbook(token, workbookMeta.spreadsheetId);
+            setMemberFormMode(null);
+            showToast(`Updated ${payload.data.name}`);
+          } catch (err) {
+            handleAuthFailure(err);
+            throw err;
+          }
+        },
+      });
+    } else if (payload.kind === 'renew' && payload.expiredMember) {
+      const expiredTarget = payload.expiredMember;
+      setConfirmRequest({
+        title: `Renew ${payload.data.name} onto ${payload.data.planName}?`,
+        description:
+          'This adds the renewed membership to Active Members and removes the old row from Expired Members.',
+        details: [
+          `New plan: ${payload.data.planName}`,
+          `Dates: ${payload.data.startDate} to ${payload.data.expiryDate}`,
+          `Removes row ${expiredTarget.rowNumber} from Expired Members`,
+        ],
+        confirmLabel: 'Renew Membership',
+        onConfirm: async () => {
+          try {
+            await renewExpiredMember(token, workbookMeta, expiredTarget, payload.data);
+            await loadWorkbook(token, workbookMeta.spreadsheetId);
+            setMemberFormMode(null);
+            setCurrentView('active');
+            showToast(`Renewed ${payload.data.name}`);
+          } catch (err) {
+            handleAuthFailure(err);
+            throw err;
+          }
+        },
+      });
+    }
+  };
+
+  const handleEditExpiredSubmit = (updated: ExpiredMember) => {
+    const token = requireToken();
+    if (!token || !workbookMeta) return;
+
+    setConfirmRequest({
+      title: `Save expired entry for ${updated.name}?`,
+      description: `This updates row ${updated.rowNumber} in the Expired Members Google Sheet tab.`,
+      details: [
+        `Member ID: ${updated.id} · Phone: ${updated.phone}`,
+        `Plan: ${updated.lastPlanName} (${updated.startDate} to ${updated.expiredOn})`,
+        `Reason: ${updated.reason}`,
+      ],
+      confirmLabel: 'Save Changes',
+      onConfirm: async () => {
+        try {
+          await updateExpiredMember(token, workbookMeta, updated);
+          await loadWorkbook(token, workbookMeta.spreadsheetId);
+          setEditingExpiredMember(null);
+          showToast(`Updated expired entry for ${updated.name}`);
+        } catch (err) {
+          handleAuthFailure(err);
+          throw err;
+        }
+      },
+    });
+  };
+
+  const handleSavePlansRequest = (
+    nextPlans: PlanConfig[],
+    nextTemplate: string,
+    nextExpiryTemplate: string,
+    nextFollowupEmail: string
+  ) => {
+    const token = requireToken();
+    if (!token || !workbookMeta) return;
+
+    setConfirmRequest({
+      title: 'Save plan configurations & WhatsApp templates?',
+      description:
+        'This updates the Plans tab in your Google Sheet so all staff workstations use the updated 4 plans and templates.',
+      details: [
+        ...nextPlans.map(
+          (p) =>
+            `${p.slot}: ${p.name} (${p.durationValue} ${p.durationUnit}${
+              p.trackingMode !== 'Duration' ? `, ${p.defaultSessions} hrs` : ''
+            })`
+        ),
+        `Follow-up reminder recipient: ${nextFollowupEmail}`,
+      ],
+      confirmLabel: 'Save to Google Sheets',
+      onConfirm: async () => {
+        try {
+          await savePlansAndTemplate(
+            token,
+            workbookMeta,
+            nextPlans,
+            nextTemplate,
+            nextExpiryTemplate,
+            nextFollowupEmail
+          );
+          await loadWorkbook(token, workbookMeta.spreadsheetId);
+          showToast('Saved plans and WhatsApp templates');
+        } catch (err) {
+          handleAuthFailure(err);
+          throw err;
+        }
+      },
+    });
+  };
+
+  const attentionCount = useMemo(
+    () => activeMembers.filter((m) => getMemberHealthStatus(m) !== 'Active').length,
+    [activeMembers]
+  );
+
+  const expiredActionCount = useMemo(
+    () => activeMembers.filter((m) => getMemberHealthStatus(m) === 'Ready to Expire').length,
+    [activeMembers]
+  );
+
+  const viewTitle =
+    currentView === 'dashboard'
+      ? 'Dashboard'
+      : currentView === 'active'
+      ? 'Active Members'
+      : currentView === 'expired'
+      ? 'Expired Members'
+      : currentView === 'plans'
+      ? 'Plans & WhatsApp'
+      : 'Session Log';
+
+  if (!authReady) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#FCFAFD] px-4">
+        <p className="text-sm text-[#736A8A]">Initializing Slide &amp; Glide Ledger...</p>
+      </div>
+    );
+  }
+
+  if (needsAuth) {
+    return (
+      <div className="flex min-h-screen flex-col justify-between bg-[#FCFAFD] px-6 py-8">
+        <div className="h-1.5 w-full rounded-full bg-gradient-to-r from-[#EC1C7A] via-[#8B5CF6] to-[#14B8A6]" />
+
+        <main className="mx-auto my-auto w-full max-w-md rounded-2xl border border-[#E6DFEF] bg-white p-8">
+          <div className="flex justify-center">
+            {!logoError ? (
+              <img
+                src={LOGO_SRC}
+                alt="Slide & Glide — Jump, Play & Celebrate!"
+                referrerPolicy="no-referrer"
+                onError={() => setLogoError(true)}
+                className="h-40 w-auto object-contain"
+              />
+            ) : (
+              <div className="rounded-xl bg-gradient-to-r from-[#EC1C7A] via-[#8B5CF6] to-[#14B8A6] px-5 py-3 text-white">
+                <span className="font-display text-xl font-bold">Slide &amp; Glide</span>
+              </div>
+            )}
+          </div>
+
+          <h1 className="mt-4 text-center font-display text-2xl font-semibold tracking-tight text-[#1E1B7A] [text-wrap:balance]">
+            Staff Membership Desk
+          </h1>
+          <p className="mt-2 text-center text-sm leading-relaxed text-[#554D6B]">
+            Sign in with Google to connect to the membership ledger, log sessions, and share
+            post-session cards on WhatsApp.
+          </p>
+
+          <div className="mt-4 rounded-lg border border-[#8B5CF6]/25 bg-[#F6F2FA] px-3.5 py-2.5 text-xs text-[#1F1A38]">
+            <p className="font-medium text-[#1E1B7A]">Sheet owner account</p>
+            <p className="mt-0.5 text-[#554D6B]">
+              Sign in with <span className="font-mono font-semibold text-[#DB2777]">{SHEET_OWNER_EMAIL}</span>{' '}
+              (or an account shared as Editor on this sheet).
+            </p>
+          </div>
+
+          {user?.email && (
+            <p className="mt-3 text-center text-xs text-[#736A8A]">
+              Last signed in as {user.email} — re-authorize to connect to Google Sheets.
+            </p>
+          )}
+
+          {authError && (
+            <div className="mt-4 rounded-lg border border-[#DC2626]/25 bg-[#DC2626]/5 px-3.5 py-2.5 text-xs text-[#DC2626]">
+              {authError}
+            </div>
+          )}
+
+          <div className="mt-5">
+            <GoogleSignInButton
+              onClick={handleLogin}
+              disabled={isLoggingIn}
+              label={isLoggingIn ? 'Connecting to Google...' : 'Sign in with Google'}
+            />
+          </div>
+
+          <div className="mt-5 border-t border-[#E6DFEF] pt-4 text-center text-xs leading-relaxed text-[#736A8A]">
+            Connects directly to sheet{' '}
+            <span className="font-mono text-[#554D6B]">{DEFAULT_SPREADSHEET_ID}</span>
+          </div>
+        </main>
+
+        <footer className="mx-auto w-full max-w-5xl text-center text-xs text-[#736A8A]">
+          Slide &amp; Glide · Jump, Play &amp; Celebrate!
+        </footer>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#FCFAFD] text-[#1F1A38] lg:flex">
+      {/* Left Workspace Sidebar */}
+      <aside className="flex flex-col justify-between border-b border-[#E6DFEF] bg-[#F6F2FA] px-4 py-5 lg:min-h-screen lg:w-[252px] lg:shrink-0 lg:border-b-0 lg:border-r">
+        <div>
+          <div className="flex items-center justify-center rounded-xl border border-[#E6DFEF] bg-white px-3 py-3">
+            {!logoError ? (
+              <img
+                src={LOGO_SRC}
+                alt="Slide & Glide"
+                referrerPolicy="no-referrer"
+                onError={() => setLogoError(true)}
+                className="h-24 w-auto object-contain"
+              />
+            ) : (
+              <span className="font-display text-lg font-bold tracking-tight text-[#1E1B7A] whitespace-nowrap">
+                Slide &amp; Glide
+              </span>
+            )}
+          </div>
+
+          {workbookMeta && !showWorkbookPicker && (
+            <nav className="mt-5 flex flex-row gap-1 overflow-x-auto lg:flex-col" aria-label="Primary">
+              <button
+                type="button"
+                onClick={() => setCurrentView('dashboard')}
+                className={`flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  currentView === 'dashboard'
+                    ? 'bg-white text-[#1E1B7A] shadow-xs'
+                    : 'text-[#554D6B] hover:bg-white/70 hover:text-[#1E1B7A]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <BarChart3
+                    className={`h-4 w-4 ${
+                      currentView === 'dashboard' ? 'text-[#DB2777]' : 'text-[#736A8A]'
+                    }`}
+                  />
+                  <span>Dashboard</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCurrentView('active')}
+                className={`flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  currentView === 'active'
+                    ? 'bg-white text-[#1E1B7A] shadow-xs'
+                    : 'text-[#554D6B] hover:bg-white/70 hover:text-[#1E1B7A]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Users
+                    className={`h-4 w-4 ${
+                      currentView === 'active' ? 'text-[#DB2777]' : 'text-[#736A8A]'
+                    }`}
+                  />
+                  <span>Active Members</span>
+                </span>
+                <span className="ml-3 font-mono text-xs text-[#736A8A] tabular-nums">
+                  {activeMembers.length}
+                  {expiredActionCount > 0 && (
+                    <span className="ml-1 font-semibold text-[#DC2626]">
+                      ({expiredActionCount}!)
+                    </span>
+                  )}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCurrentView('expired')}
+                className={`flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  currentView === 'expired'
+                    ? 'bg-white text-[#1E1B7A] shadow-xs'
+                    : 'text-[#554D6B] hover:bg-white/70 hover:text-[#1E1B7A]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Archive
+                    className={`h-4 w-4 ${
+                      currentView === 'expired' ? 'text-[#DB2777]' : 'text-[#736A8A]'
+                    }`}
+                  />
+                  <span>Expired Members</span>
+                </span>
+                <span className="ml-3 font-mono text-xs text-[#736A8A] tabular-nums">
+                  {expiredMembers.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCurrentView('plans')}
+                className={`flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  currentView === 'plans'
+                    ? 'bg-white text-[#1E1B7A] shadow-xs'
+                    : 'text-[#554D6B] hover:bg-white/70 hover:text-[#1E1B7A]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <SlidersHorizontal
+                    className={`h-4 w-4 ${
+                      currentView === 'plans' ? 'text-[#DB2777]' : 'text-[#736A8A]'
+                    }`}
+                  />
+                  <span>Plans &amp; WhatsApp</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCurrentView('log')}
+                className={`flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  currentView === 'log'
+                    ? 'bg-white text-[#1E1B7A] shadow-xs'
+                    : 'text-[#554D6B] hover:bg-white/70 hover:text-[#1E1B7A]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <History
+                    className={`h-4 w-4 ${
+                      currentView === 'log' ? 'text-[#DB2777]' : 'text-[#736A8A]'
+                    }`}
+                  />
+                  <span>Session Log</span>
+                </span>
+              </button>
+            </nav>
+          )}
+        </div>
+
+        <div className="mt-6 space-y-3 border-t border-[#E6DFEF] pt-4">
+          {workbookMeta && (
+            <div className="px-2">
+              <p className="text-xs font-medium text-[#736A8A]">Connected Google Sheet</p>
+              <p
+                className="mt-0.5 truncate text-xs font-medium text-[#1F1A38]"
+                title={workbookMeta.title}
+              >
+                {workbookMeta.title}
+              </p>
+              <div className="mt-2 flex items-center gap-3 text-xs">
+                <a
+                  href={workbookMeta.spreadsheetUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-medium text-[#0F766E] hover:underline"
+                >
+                  <span>Open Sheet</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+                <span className="text-[#D4CBE0]" aria-hidden="true">
+                  ·
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowWorkbookPicker((prev) => !prev)}
+                  className="font-medium text-[#554D6B] hover:text-[#1E1B7A]"
+                >
+                  {showWorkbookPicker ? 'Back to Ledger' : 'Switch'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-2 px-2 pt-1">
+            <span className="truncate text-xs text-[#554D6B]" title={user?.email ?? ''}>
+              {user?.email ?? 'Staff account'}
+            </span>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              title="Sign out or switch Google account"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[#554D6B] transition-colors hover:bg-white hover:text-[#1E1B7A] whitespace-nowrap shrink-0"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Sign out</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content Canvas */}
+      <div className="flex-1 min-w-0">
+        {/* Top Brand Color Accent Strip */}
+        <div className="h-1 w-full bg-gradient-to-r from-[#EC1C7A] via-[#8B5CF6] to-[#14B8A6]" />
+
+        {/* Top Workspace Header */}
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E6DFEF] bg-white px-6 py-4">
+          <div className="flex items-center gap-2 text-sm">
+            <span className="font-medium text-[#736A8A]">Slide &amp; Glide</span>
+            <span className="text-[#D4CBE0]" aria-hidden="true">
+              /
+            </span>
+            <h1 className="font-display font-semibold text-[#1E1B7A] whitespace-nowrap">
+              {!workbookMeta || showWorkbookPicker ? 'Connect Google Sheet' : viewTitle}
+            </h1>
+          </div>
+
+          {workbookMeta && !showWorkbookPicker && (
+            <div className="flex items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleRefreshSync}
+                disabled={loadingWorkbook}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#E6DFEF] bg-white px-3 py-1.5 text-xs font-medium text-[#1F1A38] transition-colors hover:bg-[#FCFAFD] disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loadingWorkbook ? 'animate-spin' : ''}`} />
+                <span>Sync Sheet</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setMemberFormMode({
+                    kind: 'add',
+                    suggestedId: generateMemberId(activeMembers, expiredMembers),
+                  })
+                }
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[#DB2777] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#BE185D] whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add Member</span>
+              </button>
+            </div>
+          )}
+        </header>
+
+        <main className="mx-auto max-w-[1200px] px-6 py-6">
+          {syncError && (
+            <div className="mb-5 flex flex-col gap-3 rounded-xl border border-[#DC2626]/30 bg-[#DC2626]/5 px-4 py-3 text-sm text-[#DC2626] sm:flex-row sm:items-center sm:justify-between">
+              <span>{syncError}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="rounded-md border border-[#DC2626]/30 bg-white px-3 py-1 text-xs font-medium text-[#1F1A38] hover:bg-[#FCFAFD] whitespace-nowrap shrink-0"
+                >
+                  Switch Google Account
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRefreshSync}
+                  className="rounded-md border border-[#DC2626]/30 bg-white px-3 py-1 text-xs font-medium text-[#DC2626] hover:bg-[#FCFAFD] whitespace-nowrap shrink-0"
+                >
+                  Retry
+                </button>
+              </div>
+            </div>
+          )}
+
+          {workbookMeta && !showWorkbookPicker && workbookMeta.missingTabs.length > 0 && (
+            <div className="mb-5 flex flex-col justify-between gap-3 rounded-xl border border-[#B45309]/35 bg-[#B45309]/[0.06] px-5 py-4 sm:flex-row sm:items-center">
+              <div>
+                <div className="flex items-center gap-2 text-sm font-semibold text-[#B45309]">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>
+                    Missing tabs in &ldquo;{workbookMeta.title}&rdquo;:{' '}
+                    {workbookMeta.missingTabs.join(', ')}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-[#554D6B]">
+                  Initialize these tabs so Active Members, Expired Members, Plans, and Session Log
+                  sync cleanly inside this spreadsheet.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleRequestInitializeTabs}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[#DB2777] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#BE185D] whitespace-nowrap shrink-0"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                <span>Initialize Required Tabs</span>
+              </button>
+            </div>
+          )}
+
+          {loadingWorkbook && !workbookMeta ? (
+            <div className="rounded-xl border border-[#E6DFEF] bg-white px-6 py-14 text-center">
+              <p className="text-sm font-medium text-[#1E1B7A]">
+                Connecting to Google Sheet...
+              </p>
+              <p className="mt-1 font-mono text-xs text-[#736A8A]">{DEFAULT_SPREADSHEET_ID}</p>
+            </div>
+          ) : !workbookMeta || showWorkbookPicker ? (
+            <WorkbookSetupCard
+              currentSpreadsheetId={workbookMeta?.spreadsheetId}
+              signedInEmail={user?.email}
+              onCreateWorkbook={handleRequestCreateWorkbook}
+              onConnectSpreadsheetId={handleConnectSpreadsheetId}
+              onSwitchGoogleAccount={handleSignOut}
+            />
+          ) : (
+            <div className="space-y-6">
+              {currentView !== 'dashboard' && (
+                <div className="grid grid-cols-2 divide-y divide-[#E6DFEF] overflow-hidden rounded-xl border border-[#E6DFEF] bg-white sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+                  <div className="px-5 py-4">
+                    <p className="text-xs font-medium text-[#736A8A]">Active Members</p>
+                    <p className="mt-1 font-mono text-2xl font-semibold text-[#1E1B7A] tabular-nums">
+                      {activeMembers.length}
+                    </p>
+                  </div>
+                  <div className="px-5 py-4">
+                    <p className="text-xs font-medium text-[#736A8A]">Needs Attention</p>
+                    <p
+                      className={`mt-1 font-mono text-2xl font-semibold tabular-nums ${
+                        expiredActionCount > 0
+                          ? 'text-[#DC2626]'
+                          : attentionCount > 0
+                          ? 'text-[#B45309]'
+                          : 'text-[#1F1A38]'
+                      }`}
+                    >
+                      {attentionCount}
+                    </p>
+                  </div>
+                  <div className="px-5 py-4">
+                    <p className="text-xs font-medium text-[#736A8A]">Expired Members</p>
+                    <p className="mt-1 font-mono text-2xl font-semibold text-[#1F1A38] tabular-nums">
+                      {expiredMembers.length}
+                    </p>
+                  </div>
+                  <div className="px-5 py-4">
+                    <p className="text-xs font-medium text-[#736A8A]">Configured Plans</p>
+                    <p className="mt-1 font-mono text-2xl font-semibold text-[#6D28D9] tabular-nums">
+                      {plans.length}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {currentView === 'dashboard' && (
+                <DashboardView
+                  activeMembers={activeMembers}
+                  plans={plans}
+                  loading={loadingWorkbook}
+                  onLogSession={(member) => setLoggingMember(member)}
+                  onOpenCard={(member) =>
+                    setWhatsappState({ member, justLogged: false })
+                  }
+                  onMoveToExpired={handleMoveToExpiredRequest}
+                  onMoveAllOverdue={handleMoveAllOverdueRequest}
+                  onOpenActiveLedger={() => setCurrentView('active')}
+                  onAddMember={() =>
+                    setMemberFormMode({
+                      kind: 'add',
+                      suggestedId: generateMemberId(activeMembers, expiredMembers),
+                    })
+                  }
+                />
+              )}
+
+              {currentView === 'active' && (
+                <ActiveMembersTable
+                  members={activeMembers}
+                  plans={plans}
+                  loading={loadingWorkbook}
+                  onLogSession={(member) => setLoggingMember(member)}
+                  onOpenWhatsApp={(member) =>
+                    setWhatsappState({ member, justLogged: false })
+                  }
+                  onEditMember={(member) => setMemberFormMode({ kind: 'edit', member })}
+                  onMoveToExpired={handleMoveToExpiredRequest}
+                  onMoveAllOverdue={handleMoveAllOverdueRequest}
+                  onAddMember={() =>
+                    setMemberFormMode({
+                      kind: 'add',
+                      suggestedId: generateMemberId(activeMembers, expiredMembers),
+                    })
+                  }
+                />
+              )}
+
+              {currentView === 'expired' && (
+                <ExpiredMembersTable
+                  members={expiredMembers}
+                  loading={loadingWorkbook}
+                  onEditMember={(member) => setEditingExpiredMember(member)}
+                  onFollowUpMember={(member) =>
+                    setFollowupState({ members: [member], justMoved: false })
+                  }
+                  onRenewMember={(expiredMember) =>
+                    setMemberFormMode({ kind: 'renew', expiredMember })
+                  }
+                />
+              )}
+
+              {currentView === 'plans' && (
+                <PlansSettingsView
+                  plans={plans}
+                  whatsappTemplate={whatsappTemplate}
+                  expiryTemplate={expiryTemplate}
+                  followupEmail={followupEmail}
+                  onSaveRequest={handleSavePlansRequest}
+                />
+              )}
+
+              {currentView === 'log' && (
+                <SessionLogView logs={recentLogs} loading={loadingWorkbook} />
+              )}
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Log Session Modal (choose how many 1-hr sessions were used) */}
+      <LogSessionModal
+        member={loggingMember}
+        onClose={() => setLoggingMember(null)}
+        onConfirmLog={handleConfirmLogSession}
+      />
+
+      {/* Active Member Add / Edit / Renew Modal */}
+      <MemberFormModal
+        mode={memberFormMode}
+        plans={plans}
+        onClose={() => setMemberFormMode(null)}
+        onSubmit={handleMemberFormSubmit}
+      />
+
+      {/* Expired Member Edit Modal */}
+      <EditExpiredMemberModal
+        member={editingExpiredMember}
+        plans={plans}
+        onClose={() => setEditingExpiredMember(null)}
+        onSubmit={handleEditExpiredSubmit}
+      />
+
+      {/* Post-Session Summary Card & WhatsApp Drawer */}
+      <WhatsAppDrawer
+        member={whatsappState?.member ?? null}
+        plans={plans}
+        template={whatsappTemplate}
+        justLoggedSession={whatsappState?.justLogged}
+        onClose={() => setWhatsappState(null)}
+        onMoveToExpired={handleMoveToExpiredRequest}
+      />
+
+      {/* Expired Member Follow-Up Reminder Modal */}
+      <FollowUpReminderModal
+        members={followupState?.members ?? null}
+        recipientEmail={followupEmail}
+        expiryTemplate={expiryTemplate}
+        justMoved={followupState?.justMoved}
+        onClose={() => setFollowupState(null)}
+      />
+
+      {/* Mandatory Confirmation Guard for all Google Sheet Writes */}
+      <ConfirmMutationModal
+        request={confirmRequest}
+        onClose={() => setConfirmRequest(null)}
+      />
+
+      {/* Non-blocking Confirmation Toast */}
+      {toastMessage && (
+        <div
+          role="status"
+          className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-lg border border-[#E6DFEF] bg-[#1E1B7A] px-4 py-2.5 text-xs font-medium text-white shadow-lg"
+        >
+          <Check className="h-3.5 w-3.5 text-[#2DD4BF]" />
+          <span>{toastMessage}</span>
+        </div>
+      )}
+    </div>
+  );
+}

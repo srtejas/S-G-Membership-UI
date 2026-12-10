@@ -1,0 +1,64 @@
+{
+  "meta": {
+    "storageMode": "shared-server",
+    "spreadsheetId": "shared-server-ledger",
+    "title": "Slide & Glide Shared Ledger",
+    "spreadsheetUrl": "",
+    "tabs": {
+      "activeTitle": "Active Members",
+      "expiredTitle": "Expired Members",
+      "plansTitle": "Plans",
+      "logTitle": "Session Log",
+      "sheetIds": {
+        "Active Members": 0,
+        "Expired Members": 1,
+        "Plans": 2,
+        "Session Log": 3
+      }
+    }
+  },
+  "activeMembers": [],
+  "expiredMembers": [],
+  "plans": [
+    {
+      "slot": "Plan 1",
+      "name": "Lite",
+      "trackingMode": "Duration",
+      "defaultSessions": 0,
+      "durationValue": 1,
+      "durationUnit": "months",
+      "whatsappNote": "Unlimited sessions until your 1-month Lite plan end date."
+    },
+    {
+      "slot": "Plan 2",
+      "name": "Standard",
+      "trackingMode": "Both",
+      "defaultSessions": 10,
+      "durationValue": 3,
+      "durationUnit": "months",
+      "whatsappNote": "Ends after 10 sessions or on your 3-month end date, whichever comes first."
+    },
+    {
+      "slot": "Plan 3",
+      "name": "Plus",
+      "trackingMode": "Both",
+      "defaultSessions": 20,
+      "durationValue": 6,
+      "durationUnit": "months",
+      "whatsappNote": "Ends after 20 sessions or on your 6-month end date, whichever comes first."
+    },
+    {
+      "slot": "Plan 4",
+      "name": "Premier",
+      "trackingMode": "Duration",
+      "defaultSessions": 0,
+      "durationValue": 365,
+      "durationUnit": "days",
+      "whatsappNote": "365 days of plays from your start date."
+    }
+  ],
+  "whatsappTemplate": "Hi {name}, thank you for visiting Slide & Glide today! Here is your {plan} update: {balance_summary}. See you at your next session!",
+  "expiryTemplate": "Hi {name}, your {plan} membership (ID: {id}) ended on {expiry_date}. We would love to have you back—reply here to renew your plan!",
+  "followupEmail": "tejas09.ravi@gmail.com",
+  "recentLogs": []
+}

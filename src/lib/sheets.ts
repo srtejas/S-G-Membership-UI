@@ -1,0 +1,1276 @@
+import {
+  ActiveMember,
+  DurationUnit,
+  ExpiredMember,
+  LedgerPayload,
+  PlanConfig,
+  PlanSlot,
+  SessionLogEntry,
+  TrackingMode,
+  WorkbookMeta,
+} from '../types/membership';
+import {
+  daysRemaining,
+  extractIndianLocalDigits,
+  formatDisplayDate,
+  formatPhoneWithPlus91,
+  getSessionsLeft,
+  normalizeDateISO,
+  todayISO,
+} from './dateUtils';
+
+export const DEFAULT_SPREADSHEET_ID =
+  import.meta.env.VITE_DEFAULT_SPREADSHEET_ID?.trim() || '1keMgCqMpGqg89p_PCpZ1gP59lUIzkzjf';
+
+export const DEFAULT_PLANS: PlanConfig[] = [
+  {
+    slot: 'Plan 1',
+    name: 'Lite',
+    trackingMode: 'Duration',
+    defaultSessions: 0,
+    durationValue: 1,
+    durationUnit: 'months',
+    whatsappNote: 'Unlimited sessions until your 1-month Lite plan end date.',
+  },
+  {
+    slot: 'Plan 2',
+    name: 'Standard',
+    trackingMode: 'Both',
+    defaultSessions: 10,
+    durationValue: 3,
+    durationUnit: 'months',
+    whatsappNote: 'Ends after 10 sessions or on your 3-month end date, whichever comes first.',
+  },
+  {
+    slot: 'Plan 3',
+    name: 'Plus',
+    trackingMode: 'Both',
+    defaultSessions: 20,
+    durationValue: 6,
+    durationUnit: 'months',
+    whatsappNote: 'Ends after 20 sessions or on your 6-month end date, whichever comes first.',
+  },
+  {
+    slot: 'Plan 4',
+    name: 'Premier',
+    trackingMode: 'Duration',
+    defaultSessions: 0,
+    durationValue: 365,
+    durationUnit: 'days',
+    whatsappNote: '365 days of plays from your start date.',
+  },
+];
+
+export const DEFAULT_WHATSAPP_TEMPLATE =
+  'Hi {name}, thank you for visiting Slide & Glide today! Here is your {plan} update: {balance_summary}. See you at your next session!';
+
+export const DEFAULT_EXPIRY_WHATSAPP_TEMPLATE =
+  'Hi {name}, your {plan} membership (ID: {id}) ended on {expiry_date}. We would love to have you back—reply here to renew your plan!';
+
+export const DEFAULT_FOLLOWUP_EMAIL = 'tejas09.ravi@gmail.com';
+
+const ACTIVE_HEADERS = [
+  'Member ID',
+  'Full Name',
+  'WhatsApp Phone',
+  'Plan Slot',
+  'Plan Name',
+  'Tracking Mode',
+  'Sessions Used',
+  'Sessions Total',
+  'Start Date',
+  'Expiry Date',
+  'Last Session Date',
+  'Notes',
+];
+
+const EXPIRED_HEADERS = [
+  'Member ID',
+  'Full Name',
+  'WhatsApp Phone',
+  'Last Plan Name',
+  'Sessions Completed',
+  'Start Date',
+  'Expired On',
+  'Reason',
+  'Notes',
+];
+
+const PLANS_HEADERS = [
+  'Plan Slot',
+  'Plan Name',
+  'Tracking Mode',
+  'Default Sessions',
+  'Duration Spec',
+  'WhatsApp Note',
+];
+
+const LOG_HEADERS = [
+  'Timestamp',
+  'Member ID',
+  'Full Name',
+  'Plan Name',
+  'Change',
+  'Staff Email',
+];
+
+const NULL_TOKENS = new Set([
+  'null',
+  'undefined',
+  'none',
+  'na',
+  'n/a',
+  '-',
+  '—',
+  'nan',
+  '#error!',
+  '#value!',
+  '#name?',
+  '#ref!',
+  '#n/a',
+]);
+
+export class SheetsAuthError extends Error {
+  constructor(message = 'Your Google session has expired. Please sign in again.') {
+    super(message);
+    this.name = 'SheetsAuthError';
+  }
+}
+
+function cleanCell(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  const str = String(val).trim();
+  if (!str || NULL_TOKENS.has(str.toLowerCase())) return '';
+  return str;
+}
+
+export function extractSpreadsheetId(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const sheetMatch = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  if (sheetMatch?.[1]) return sheetMatch[1];
+  const fileMatch = trimmed.match(/\/file\/d\/([a-zA-Z0-9-_]+)/);
+  if (fileMatch?.[1]) return fileMatch[1];
+  const queryMatch = trimmed.match(/[?&]id=([a-zA-Z0-9-_]+)/);
+  if (queryMatch?.[1]) return queryMatch[1];
+  if (/^[a-zA-Z0-9-_]{15,}$/.test(trimmed)) return trimmed;
+  return '';
+}
+
+/**
+ * Always normalizes to +91 (91 + 10 digits) for wa.me URLs.
+ * Returns '' if no valid digits exist (never returns 'null').
+ */
+export function normalizePhoneForWhatsApp(phone: unknown): string {
+  const local = extractIndianLocalDigits(phone);
+  if (!local) return '';
+  return `91${local}`;
+}
+
+export function buildBalanceSummary(member: ActiveMember): string {
+  const hoursLeft = getSessionsLeft(member);
+  const daysLeft = daysRemaining(member.expiryDate);
+  const formattedExpiry = formatDisplayDate(member.expiryDate);
+
+  if (member.trackingMode === 'Sessions') {
+    return `${hoursLeft} hr${hoursLeft === 1 ? '' : 's'} of ${member.sessionsTotal} hrs remaining`;
+  }
+  if (member.trackingMode === 'Duration') {
+    if (daysLeft === null) return `Active until ${formattedExpiry}`;
+    if (daysLeft < 0) return `Ended on ${formattedExpiry}`;
+    return `Active for ${daysLeft} more day${daysLeft === 1 ? '' : 's'} (until ${formattedExpiry})`;
+  }
+  const dayText =
+    daysLeft === null
+      ? ''
+      : daysLeft < 0
+      ? ` (ended ${formattedExpiry})`
+      : ` · active until ${formattedExpiry} (${daysLeft} day${daysLeft === 1 ? '' : 's'} left)`;
+  return `${hoursLeft} hr${hoursLeft === 1 ? '' : 's'} of ${member.sessionsTotal} hrs remaining${dayText}`;
+}
+
+export function buildWhatsAppMessage(
+  member: ActiveMember,
+  template: string,
+  planNote?: string
+): string {
+  const hoursLeft = getSessionsLeft(member);
+  const daysLeft = daysRemaining(member.expiryDate);
+  const daysLeftText = daysLeft === null ? 'N/A' : String(Math.max(0, daysLeft));
+  const balanceSummary = buildBalanceSummary(member);
+
+  const resolved = (template || DEFAULT_WHATSAPP_TEMPLATE)
+    .replaceAll('{id}', member.id)
+    .replaceAll('{name}', member.name)
+    .replaceAll('{plan}', member.planName)
+    .replaceAll('{hours_left}', String(hoursLeft))
+    .replaceAll('{total_hours}', String(member.sessionsTotal))
+    .replaceAll('{sessions_left}', String(hoursLeft))
+    .replaceAll('{total_sessions}', String(member.sessionsTotal))
+    .replaceAll('{expiry_date}', formatDisplayDate(member.expiryDate))
+    .replaceAll('{days_left}', daysLeftText)
+    .replaceAll('{balance_summary}', balanceSummary);
+
+  if (planNote?.trim() && !resolved.includes(planNote.trim())) {
+    return `${resolved}\n\n${planNote.trim()}`;
+  }
+  return resolved;
+}
+
+export function buildExpiredFollowUpMessage(
+  member: Pick<ExpiredMember, 'id' | 'name' | 'lastPlanName' | 'expiredOn'> & {
+    expiryDate?: string;
+  },
+  expiryTemplate: string
+): string {
+  const endDate = member.expiryDate || member.expiredOn;
+  return (expiryTemplate || DEFAULT_EXPIRY_WHATSAPP_TEMPLATE)
+    .replaceAll('{id}', member.id)
+    .replaceAll('{name}', member.name)
+    .replaceAll('{plan}', member.lastPlanName)
+    .replaceAll('{expiry_date}', formatDisplayDate(endDate));
+}
+
+export function buildFollowUpEmailLink(
+  recipientEmail: string,
+  expiredList: Array<{
+    id: string;
+    name: string;
+    phone: string;
+    lastPlanName: string;
+    expiredOn: string;
+    reason: string;
+  }>,
+  expiryTemplate: string
+): string {
+  const subject =
+    expiredList.length === 1
+      ? `Membership Expired Follow-up: ${expiredList[0].name} (${expiredList[0].id})`
+      : `Membership Expired Follow-up: ${expiredList.length} Members`;
+
+  const blocks = expiredList.map((m, idx) => {
+    const formattedPhone = formatPhoneWithPlus91(m.phone) || 'Missing +91 phone';
+    const waDigits = normalizePhoneForWhatsApp(m.phone);
+    const waMsg = buildExpiredFollowUpMessage(m, expiryTemplate);
+    const waLink = waDigits
+      ? `https://wa.me/${waDigits}?text=${encodeURIComponent(waMsg)}`
+      : '';
+
+    return [
+      `${idx + 1}. ${m.name} (ID: ${m.id})`,
+      `   Phone: ${formattedPhone}`,
+      `   Plan: ${m.lastPlanName} | Expired: ${formatDisplayDate(m.expiredOn)} | Reason: ${m.reason}`,
+      `   WhatsApp Follow-up Message:`,
+      `   "${waMsg}"`,
+      waLink ? `   Quick WhatsApp Link: ${waLink}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  });
+
+  const body = [
+    'Hello,',
+    '',
+    'The following membership(s) have moved to the Expired Members sheet and are ready for follow-up:',
+    '',
+    ...blocks,
+    '',
+    'Sent from Slide & Glide Membership Desk',
+  ].join('\n');
+
+  return `mailto:${encodeURIComponent(recipientEmail)}?subject=${encodeURIComponent(
+    subject
+  )}&body=${encodeURIComponent(body)}`;
+}
+
+export function generateMemberId(active: ActiveMember[], expired: ExpiredMember[]): string {
+  const existingNums = [...active, ...expired]
+    .map((m) => {
+      const num = parseInt(m.id.replace(/[^0-9]/g, ''), 10);
+      return Number.isNaN(num) ? 0 : num;
+    })
+    .filter((n) => n > 0);
+  const next = existingNums.length > 0 ? Math.max(...existingNums) + 1 : 101;
+  return `SG-${next}`;
+}
+
+async function sheetsFetch<T>(url: string, token: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+  });
+
+  if (res.status === 401) {
+    throw new SheetsAuthError();
+  }
+
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    let msg = `Google Sheets API error (${res.status})`;
+    try {
+      const parsed = JSON.parse(body);
+      if (parsed?.error?.message) msg = parsed.error.message;
+    } catch {
+      // ignore non-json
+    }
+    if (res.status === 400 && msg.toLowerCase().includes('not supported for this document')) {
+      throw new Error(
+        'This Google Drive file is not a native Google Sheet (for example, an uploaded Excel .xlsx file). Open it in Google Drive, choose "File → Save as Google Sheets", and paste the new Google Sheet link.'
+      );
+    }
+    if (res.status === 403) {
+      throw new Error(
+        'Your signed-in Google account does not have permission to open this spreadsheet. Sign in with tejas09.ravi@gmail.com, or share the sheet as Editor with your current Google account.'
+      );
+    }
+    if (res.status === 404) {
+      throw new Error('Google Sheet not found. Verify the link or ID and try again.');
+    }
+    throw new Error(msg);
+  }
+
+  return res.json() as Promise<T>;
+}
+
+function encodeDurationSpec(value: number, unit: DurationUnit): string {
+  return `${value} ${unit}`;
+}
+
+function parseDurationSpec(
+  raw: string | undefined,
+  fallback: PlanConfig
+): { durationValue: number; durationUnit: DurationUnit } {
+  if (!raw) {
+    return { durationValue: fallback.durationValue, durationUnit: fallback.durationUnit };
+  }
+  const trimmed = raw.trim().toLowerCase();
+  const match = trimmed.match(/^(\d+)\s*(month|months|mo|day|days|d)?$/);
+  if (match) {
+    const val = Math.max(0, Number(match[1]) || 0);
+    const unitToken = match[2] ?? 'days';
+    const unit: DurationUnit = unitToken.startsWith('mo') ? 'months' : 'days';
+    return { durationValue: val, durationUnit: unit };
+  }
+  const numOnly = Number(trimmed);
+  if (!Number.isNaN(numOnly)) {
+    return { durationValue: Math.max(0, numOnly), durationUnit: 'days' };
+  }
+  return { durationValue: fallback.durationValue, durationUnit: fallback.durationUnit };
+}
+
+function plansToRows(
+  plans: PlanConfig[],
+  whatsappTemplate: string,
+  expiryTemplate: string,
+  followupEmail: string
+): (string | number)[][] {
+  const rows: (string | number)[][] = plans.map((plan) => [
+    plan.slot,
+    plan.name,
+    plan.trackingMode,
+    plan.defaultSessions,
+    encodeDurationSpec(plan.durationValue, plan.durationUnit),
+    plan.whatsappNote,
+  ]);
+  rows.push(['TEMPLATE', whatsappTemplate, '', '', '', '']);
+  rows.push(['EXPIRY_TEMPLATE', expiryTemplate, '', '', '', '']);
+  rows.push(['FOLLOWUP_EMAIL', followupEmail, '', '', '', '']);
+  return rows;
+}
+
+function findMatchingTab(titles: string[], keyword: string, exactPreferred: string): string {
+  const exact = titles.find((t) => t.toLowerCase() === exactPreferred.toLowerCase());
+  if (exact) return exact;
+  const partial = titles.find((t) => t.toLowerCase().includes(keyword.toLowerCase()));
+  return partial ?? '';
+}
+
+function inferPlanSlotFromName(planName: string): PlanSlot {
+  const lower = planName.toLowerCase();
+  if (lower.includes('standard')) return 'Plan 2';
+  if (lower.includes('plus')) return 'Plan 3';
+  if (lower.includes('premier')) return 'Plan 4';
+  return 'Plan 1';
+}
+
+function inferTrackingMode(slot: PlanSlot, rawMode: string): TrackingMode {
+  if (rawMode === 'Sessions' || rawMode === 'Duration' || rawMode === 'Both') {
+    return rawMode;
+  }
+  const matched = DEFAULT_PLANS.find((p) => p.slot === slot);
+  return matched?.trackingMode ?? 'Duration';
+}
+
+const DEFAULT_ACTIVE_COL_MAP: Record<string, number> = {
+  id: 0,
+  name: 1,
+  phone: 2,
+  planSlot: 3,
+  planName: 4,
+  trackingMode: 5,
+  sessionsUsed: 6,
+  sessionsTotal: 7,
+  startDate: 8,
+  expiryDate: 9,
+  lastSessionDate: 10,
+  notes: 11,
+};
+
+const DEFAULT_EXPIRED_COL_MAP: Record<string, number> = {
+  id: 0,
+  name: 1,
+  phone: 2,
+  lastPlanName: 3,
+  sessionsCompleted: 4,
+  startDate: 5,
+  expiredOn: 6,
+  reason: 7,
+  notes: 8,
+};
+
+function columnLetter(index: number): string {
+  let n = index + 1;
+  let letters = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    letters = String.fromCharCode(65 + rem) + letters;
+    n = Math.floor((n - 1) / 26);
+  }
+  return letters || 'A';
+}
+
+function looksLikeHeaderRow(row: unknown[] | undefined): boolean {
+  if (!row || row.length === 0) return false;
+  const joined = row.map((c) => cleanCell(c).toLowerCase()).join(' ');
+  return (
+    joined.includes('name') ||
+    joined.includes('phone') ||
+    joined.includes('whatsapp') ||
+    joined.includes('mobile') ||
+    joined.includes('plan') ||
+    joined.includes('member id') ||
+    joined.includes('expiry') ||
+    joined.includes('expired')
+  );
+}
+
+function resolveActiveColumnMap(headerRow: unknown[] | undefined): {
+  colMap: Record<string, number>;
+  colCount: number;
+  hasHeaderRow: boolean;
+} {
+  if (!looksLikeHeaderRow(headerRow)) {
+    return {
+      colMap: { ...DEFAULT_ACTIVE_COL_MAP },
+      colCount: 12,
+      hasHeaderRow: Boolean(headerRow && headerRow.length === 0),
+    };
+  }
+
+  const headers = (headerRow ?? []).map((h) => cleanCell(h).toLowerCase());
+  const findCol = (matcher: (h: string) => boolean): number | undefined => {
+    const idx = headers.findIndex(matcher);
+    return idx >= 0 ? idx : undefined;
+  };
+
+  const detected: Partial<Record<string, number>> = {
+    id: findCol((h) => h === 'id' || h.includes('member id') || h.includes('membership id')),
+    name: findCol((h) => h === 'name' || h.includes('full name') || h.includes('member name')),
+    phone: findCol(
+      (h) =>
+        !h.includes('note') &&
+        (h.includes('whatsapp') ||
+          h.includes('phone') ||
+          h.includes('mobile') ||
+          h.includes('contact'))
+    ),
+    planSlot: findCol((h) => h.includes('slot')),
+    planName: findCol(
+      (h) =>
+        h === 'plan' ||
+        h.includes('plan name') ||
+        h.includes('membership plan') ||
+        (h.includes('plan') && !h.includes('slot'))
+    ),
+    trackingMode: findCol((h) => h.includes('tracking') || h === 'mode'),
+    sessionsUsed: findCol(
+      (h) => h.includes('sessions used') || h.includes('hours used') || h === 'used'
+    ),
+    sessionsTotal: findCol(
+      (h) =>
+        h.includes('sessions total') ||
+        h.includes('total sessions') ||
+        h.includes('total hours') ||
+        h === 'total'
+    ),
+    startDate: findCol((h) => h.includes('start')),
+    expiryDate: findCol((h) => h.includes('expir') || h.includes('end date')),
+    lastSessionDate: findCol((h) => h.includes('last session') || h.includes('last visit')),
+    notes: findCol((h) => h.includes('note') || h.includes('remark')),
+  };
+
+  const usedIndices = new Set(
+    Object.values(detected).filter((v): v is number => typeof v === 'number')
+  );
+  const colMap: Record<string, number> = {};
+  const keys = Object.keys(DEFAULT_ACTIVE_COL_MAP);
+  let nextFallback = headers.length;
+
+  for (const key of keys) {
+    const found = detected[key];
+    if (typeof found === 'number') {
+      colMap[key] = found;
+    } else {
+      const defIdx = DEFAULT_ACTIVE_COL_MAP[key];
+      if (!usedIndices.has(defIdx)) {
+        colMap[key] = defIdx;
+        usedIndices.add(defIdx);
+      } else {
+        colMap[key] = nextFallback++;
+      }
+    }
+  }
+
+  const maxIdx = Math.max(headers.length - 1, ...Object.values(colMap), 11);
+  return { colMap, colCount: maxIdx + 1, hasHeaderRow: true };
+}
+
+function resolveExpiredColumnMap(headerRow: unknown[] | undefined): {
+  colMap: Record<string, number>;
+  colCount: number;
+  hasHeaderRow: boolean;
+} {
+  if (!looksLikeHeaderRow(headerRow)) {
+    return {
+      colMap: { ...DEFAULT_EXPIRED_COL_MAP },
+      colCount: 9,
+      hasHeaderRow: Boolean(headerRow && headerRow.length === 0),
+    };
+  }
+
+  const headers = (headerRow ?? []).map((h) => cleanCell(h).toLowerCase());
+  const findCol = (matcher: (h: string) => boolean): number | undefined => {
+    const idx = headers.findIndex(matcher);
+    return idx >= 0 ? idx : undefined;
+  };
+
+  const detected: Partial<Record<string, number>> = {
+    id: findCol((h) => h === 'id' || h.includes('member id') || h.includes('membership id')),
+    name: findCol((h) => h === 'name' || h.includes('full name') || h.includes('member name')),
+    phone: findCol(
+      (h) =>
+        !h.includes('note') &&
+        (h.includes('whatsapp') ||
+          h.includes('phone') ||
+          h.includes('mobile') ||
+          h.includes('contact'))
+    ),
+    lastPlanName: findCol((h) => h.includes('plan')),
+    sessionsCompleted: findCol(
+      (h) => h.includes('completed') || h.includes('sessions') || h.includes('hours')
+    ),
+    startDate: findCol((h) => h.includes('start')),
+    expiredOn: findCol((h) => h.includes('expired') || h.includes('end date')),
+    reason: findCol((h) => h.includes('reason')),
+    notes: findCol((h) => h.includes('note') || h.includes('remark')),
+  };
+
+  const usedIndices = new Set(
+    Object.values(detected).filter((v): v is number => typeof v === 'number')
+  );
+  const colMap: Record<string, number> = {};
+  const keys = Object.keys(DEFAULT_EXPIRED_COL_MAP);
+  let nextFallback = headers.length;
+
+  for (const key of keys) {
+    const found = detected[key];
+    if (typeof found === 'number') {
+      colMap[key] = found;
+    } else {
+      const defIdx = DEFAULT_EXPIRED_COL_MAP[key];
+      if (!usedIndices.has(defIdx)) {
+        colMap[key] = defIdx;
+        usedIndices.add(defIdx);
+      } else {
+        colMap[key] = nextFallback++;
+      }
+    }
+  }
+
+  const maxIdx = Math.max(headers.length - 1, ...Object.values(colMap), 8);
+  return { colMap, colCount: maxIdx + 1, hasHeaderRow: true };
+}
+
+export async function loadWorkbookData(
+  token: string,
+  spreadsheetId: string
+): Promise<LedgerPayload> {
+  const safeId = encodeURIComponent(spreadsheetId);
+  const spreadsheet = await sheetsFetch<{
+    spreadsheetId: string;
+    spreadsheetUrl: string;
+    properties: { title: string };
+    sheets: Array<{ properties: { sheetId: number; title: string } }>;
+  }>(
+    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties(sheetId,title)`,
+    token
+  );
+
+  const existingTitles = spreadsheet.sheets.map((s) => s.properties.title);
+  const sheetIds: Record<string, number> = {};
+  for (const s of spreadsheet.sheets) {
+    sheetIds[s.properties.title] = s.properties.sheetId;
+  }
+
+  const activeTitle = findMatchingTab(existingTitles, 'active', 'Active Members');
+  const expiredTitle = findMatchingTab(existingTitles, 'expired', 'Expired Members');
+  const plansTitle = findMatchingTab(existingTitles, 'plan', 'Plans');
+  const logTitle = findMatchingTab(existingTitles, 'log', 'Session Log');
+
+  const missingTabs: string[] = [];
+  if (!activeTitle) missingTabs.push('Active Members');
+  if (!expiredTitle) missingTabs.push('Expired Members');
+  if (!plansTitle) missingTabs.push('Plans');
+  if (!logTitle) missingTabs.push('Session Log');
+
+  const tabsToFetch: Array<{ key: 'active' | 'expired' | 'plans' | 'log'; range: string }> = [];
+  if (activeTitle) tabsToFetch.push({ key: 'active', range: `'${activeTitle}'!A1:Z` });
+  if (expiredTitle) tabsToFetch.push({ key: 'expired', range: `'${expiredTitle}'!A1:Z` });
+  if (plansTitle) tabsToFetch.push({ key: 'plans', range: `'${plansTitle}'!A2:F` });
+  if (logTitle) tabsToFetch.push({ key: 'log', range: `'${logTitle}'!A2:F` });
+
+  const valuesByKey: Record<'active' | 'expired' | 'plans' | 'log', unknown[][]> = {
+    active: [],
+    expired: [],
+    plans: [],
+    log: [],
+  };
+
+  if (tabsToFetch.length > 0) {
+    const query = tabsToFetch.map((t) => `ranges=${encodeURIComponent(t.range)}`).join('&');
+    const batchData = await sheetsFetch<{
+      valueRanges: Array<{ values?: unknown[][] }>;
+    }>(`https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values:batchGet?${query}`, token);
+
+    tabsToFetch.forEach((tab, idx) => {
+      valuesByKey[tab.key] = batchData.valueRanges[idx]?.values ?? [];
+    });
+  }
+
+  const activeHeaderRow = valuesByKey.active[0];
+  const activeLayout = resolveActiveColumnMap(activeHeaderRow);
+  const activeStartIdx = activeLayout.hasHeaderRow || looksLikeHeaderRow(activeHeaderRow) ? 1 : 0;
+
+  const activeMembers: ActiveMember[] = valuesByKey.active
+    .slice(activeStartIdx)
+    .map((row, sliceIdx) => {
+      const c = activeLayout.colMap;
+      const id = cleanCell(row[c.id]);
+      const name = cleanCell(row[c.name]);
+      if (!id && !name) return null;
+      const slotRaw = cleanCell(row[c.planSlot]);
+      const planNameRaw = cleanCell(row[c.planName]);
+      const slot = (['Plan 1', 'Plan 2', 'Plan 3', 'Plan 4'].includes(slotRaw)
+        ? slotRaw
+        : inferPlanSlotFromName(planNameRaw)) as PlanSlot;
+      const trackingMode = inferTrackingMode(slot, cleanCell(row[c.trackingMode]));
+      const fallbackPlan = DEFAULT_PLANS.find((p) => p.slot === slot);
+
+      return {
+        rowNumber: sliceIdx + activeStartIdx + 1,
+        id: id || `SG-${sliceIdx + 101}`,
+        name,
+        phone: formatPhoneWithPlus91(row[c.phone]),
+        planSlot: slot,
+        planName: planNameRaw || fallbackPlan?.name || slot,
+        trackingMode,
+        sessionsUsed: Number(cleanCell(row[c.sessionsUsed]) || 0) || 0,
+        sessionsTotal:
+          Number(cleanCell(row[c.sessionsTotal]) || fallbackPlan?.defaultSessions || 0) || 0,
+        startDate: normalizeDateISO(row[c.startDate]),
+        expiryDate: normalizeDateISO(row[c.expiryDate]),
+        lastSessionDate: normalizeDateISO(row[c.lastSessionDate]),
+        notes: cleanCell(row[c.notes]),
+      } satisfies ActiveMember;
+    })
+    .filter((item): item is ActiveMember => item !== null);
+
+  const expiredHeaderRow = valuesByKey.expired[0];
+  const expiredLayout = resolveExpiredColumnMap(expiredHeaderRow);
+  const expiredStartIdx =
+    expiredLayout.hasHeaderRow || looksLikeHeaderRow(expiredHeaderRow) ? 1 : 0;
+
+  const expiredMembers: ExpiredMember[] = valuesByKey.expired
+    .slice(expiredStartIdx)
+    .map((row, sliceIdx) => {
+      const c = expiredLayout.colMap;
+      const id = cleanCell(row[c.id]);
+      const name = cleanCell(row[c.name]);
+      if (!id && !name) return null;
+      return {
+        rowNumber: sliceIdx + expiredStartIdx + 1,
+        id: id || `SG-${sliceIdx + 101}`,
+        name,
+        phone: formatPhoneWithPlus91(row[c.phone]),
+        lastPlanName: cleanCell(row[c.lastPlanName]),
+        sessionsCompleted: Number(cleanCell(row[c.sessionsCompleted]) || 0) || 0,
+        startDate: normalizeDateISO(row[c.startDate]),
+        expiredOn: normalizeDateISO(row[c.expiredOn]),
+        reason: cleanCell(row[c.reason]) || 'Expired',
+        notes: cleanCell(row[c.notes]),
+      } satisfies ExpiredMember;
+    })
+    .filter((item): item is ExpiredMember => item !== null);
+
+  let whatsappTemplate = DEFAULT_WHATSAPP_TEMPLATE;
+  let expiryTemplate = DEFAULT_EXPIRY_WHATSAPP_TEMPLATE;
+  let followupEmail = DEFAULT_FOLLOWUP_EMAIL;
+
+  const planRows = valuesByKey.plans;
+  const parsedPlans: PlanConfig[] = DEFAULT_PLANS.map((fallback) => {
+    const match = planRows.find((r) => cleanCell(r[0]) === fallback.slot);
+    if (!match) return fallback;
+    const mode = cleanCell(match[2]) as TrackingMode;
+    const parsedDuration = parseDurationSpec(cleanCell(match[4]), fallback);
+    return {
+      slot: fallback.slot,
+      name: cleanCell(match[1]) || fallback.name,
+      trackingMode: ['Sessions', 'Duration', 'Both'].includes(mode)
+        ? mode
+        : fallback.trackingMode,
+      defaultSessions: Number(cleanCell(match[3]) || fallback.defaultSessions) || 0,
+      durationValue: parsedDuration.durationValue,
+      durationUnit: parsedDuration.durationUnit,
+      whatsappNote: cleanCell(match[5]),
+    };
+  });
+
+  const templateRow = planRows.find((r) => cleanCell(r[0]) === 'TEMPLATE');
+  if (cleanCell(templateRow?.[1])) whatsappTemplate = cleanCell(templateRow?.[1]);
+
+  const expiryTemplateRow = planRows.find((r) => cleanCell(r[0]) === 'EXPIRY_TEMPLATE');
+  if (cleanCell(expiryTemplateRow?.[1])) expiryTemplate = cleanCell(expiryTemplateRow?.[1]);
+
+  const followupEmailRow = planRows.find((r) => cleanCell(r[0]) === 'FOLLOWUP_EMAIL');
+  if (cleanCell(followupEmailRow?.[1])) followupEmail = cleanCell(followupEmailRow?.[1]);
+
+  const recentLogs: SessionLogEntry[] = valuesByKey.log
+    .filter((r) => cleanCell(r[0]) || cleanCell(r[2]))
+    .slice(-25)
+    .reverse()
+    .map((r) => ({
+      timestamp: cleanCell(r[0]),
+      memberId: cleanCell(r[1]),
+      memberName: cleanCell(r[2]),
+      planName: cleanCell(r[3]),
+      change: cleanCell(r[4]),
+      staffEmail: cleanCell(r[5]) || 'Staff',
+    }));
+
+  return {
+    meta: {
+      spreadsheetId: spreadsheet.spreadsheetId,
+      title: spreadsheet.properties.title,
+      spreadsheetUrl: spreadsheet.spreadsheetUrl,
+      missingTabs,
+      tabs: {
+        activeTitle,
+        expiredTitle,
+        plansTitle,
+        logTitle,
+        sheetIds,
+        activeColMap: activeLayout.colMap,
+        activeColumnCount: activeLayout.colCount,
+        expiredColMap: expiredLayout.colMap,
+        expiredColumnCount: expiredLayout.colCount,
+      },
+    },
+    activeMembers,
+    expiredMembers,
+    plans: parsedPlans,
+    whatsappTemplate,
+    expiryTemplate,
+    followupEmail,
+    recentLogs,
+  };
+}
+
+export async function initializeMissingTabs(
+  token: string,
+  meta: WorkbookMeta
+): Promise<void> {
+  if (meta.missingTabs.length === 0) return;
+  const safeId = encodeURIComponent(meta.spreadsheetId);
+
+  const addRes = await sheetsFetch<{
+    replies: Array<{ addSheet?: { properties: { sheetId: number; title: string } } }>;
+  }>(`https://sheets.googleapis.com/v4/spreadsheets/${safeId}:batchUpdate`, token, {
+    method: 'POST',
+    body: JSON.stringify({
+      requests: meta.missingTabs.map((title) => ({
+        addSheet: { properties: { title, gridProperties: { frozenRowCount: 1 } } },
+      })),
+    }),
+  });
+
+  const headerPayloads: Array<{ range: string; values: (string | number)[][] }> = [];
+  for (const reply of addRes.replies) {
+    const title = reply.addSheet?.properties?.title;
+    if (!title) continue;
+    if (title === 'Active Members') {
+      headerPayloads.push({ range: "'Active Members'!A1:L1", values: [ACTIVE_HEADERS] });
+    } else if (title === 'Expired Members') {
+      headerPayloads.push({ range: "'Expired Members'!A1:I1", values: [EXPIRED_HEADERS] });
+    } else if (title === 'Plans') {
+      headerPayloads.push({
+        range: "'Plans'!A1:F8",
+        values: [
+          PLANS_HEADERS,
+          ...plansToRows(
+            DEFAULT_PLANS,
+            DEFAULT_WHATSAPP_TEMPLATE,
+            DEFAULT_EXPIRY_WHATSAPP_TEMPLATE,
+            DEFAULT_FOLLOWUP_EMAIL
+          ),
+        ],
+      });
+    } else if (title === 'Session Log') {
+      headerPayloads.push({ range: "'Session Log'!A1:F1", values: [LOG_HEADERS] });
+    }
+  }
+
+  if (headerPayloads.length > 0) {
+    await sheetsFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values:batchUpdate`,
+      token,
+      {
+        method: 'POST',
+        body: JSON.stringify({ valueInputOption: 'RAW', data: headerPayloads }),
+      }
+    );
+  }
+}
+
+export async function createMembershipWorkbook(
+  token: string,
+  title: string
+): Promise<WorkbookMeta> {
+  const created = await sheetsFetch<{
+    spreadsheetId: string;
+    spreadsheetUrl: string;
+    properties: { title: string };
+    sheets: Array<{ properties: { sheetId: number; title: string } }>;
+  }>('https://sheets.googleapis.com/v4/spreadsheets', token, {
+    method: 'POST',
+    body: JSON.stringify({
+      properties: { title: title.trim() || 'Slide & Glide Membership Ledger' },
+      sheets: [
+        { properties: { title: 'Active Members', gridProperties: { frozenRowCount: 1 } } },
+        { properties: { title: 'Expired Members', gridProperties: { frozenRowCount: 1 } } },
+        { properties: { title: 'Plans', gridProperties: { frozenRowCount: 1 } } },
+        { properties: { title: 'Session Log', gridProperties: { frozenRowCount: 1 } } },
+      ],
+    }),
+  });
+
+  const safeId = encodeURIComponent(created.spreadsheetId);
+  await sheetsFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values:batchUpdate`,
+    token,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        valueInputOption: 'RAW',
+        data: [
+          { range: "'Active Members'!A1:L1", values: [ACTIVE_HEADERS] },
+          { range: "'Expired Members'!A1:I1", values: [EXPIRED_HEADERS] },
+          {
+            range: "'Plans'!A1:F8",
+            values: [
+              PLANS_HEADERS,
+              ...plansToRows(
+                DEFAULT_PLANS,
+                DEFAULT_WHATSAPP_TEMPLATE,
+                DEFAULT_EXPIRY_WHATSAPP_TEMPLATE,
+                DEFAULT_FOLLOWUP_EMAIL
+              ),
+            ],
+          },
+          { range: "'Session Log'!A1:F1", values: [LOG_HEADERS] },
+        ],
+      }),
+    }
+  );
+
+  const sheetIds: Record<string, number> = {};
+  for (const s of created.sheets) {
+    sheetIds[s.properties.title] = s.properties.sheetId;
+  }
+
+  return {
+    spreadsheetId: created.spreadsheetId,
+    title: created.properties.title,
+    spreadsheetUrl: created.spreadsheetUrl,
+    missingTabs: [],
+    tabs: {
+      activeTitle: 'Active Members',
+      expiredTitle: 'Expired Members',
+      plansTitle: 'Plans',
+      logTitle: 'Session Log',
+      sheetIds,
+    },
+  };
+}
+
+function requireTab(tabName: string, label: string): string {
+  if (!tabName) {
+    throw new Error(
+      `The "${label}" tab has not been created in this Google Sheet yet. Click "Initialize Required Tabs" above first.`
+    );
+  }
+  return tabName;
+}
+
+function buildActiveRowValues(
+  member: Omit<ActiveMember, 'rowNumber'>,
+  meta: WorkbookMeta,
+  existingRow?: unknown[]
+): (string | number)[] {
+  const c = meta.tabs.activeColMap ?? DEFAULT_ACTIVE_COL_MAP;
+  const colCount = Math.max(meta.tabs.activeColumnCount ?? 12, 12, existingRow?.length ?? 0);
+  const row: (string | number)[] = Array.from({ length: colCount }, (_, i) => {
+    const val = existingRow?.[i];
+    return typeof val === 'number' || typeof val === 'string' ? val : '';
+  });
+  row[c.id] = member.id;
+  row[c.name] = member.name;
+  row[c.phone] = formatPhoneWithPlus91(member.phone);
+  row[c.planSlot] = member.planSlot;
+  row[c.planName] = member.planName;
+  row[c.trackingMode] = member.trackingMode;
+  row[c.sessionsUsed] = member.sessionsUsed;
+  row[c.sessionsTotal] = member.sessionsTotal;
+  row[c.startDate] = member.startDate;
+  row[c.expiryDate] = member.expiryDate;
+  row[c.lastSessionDate] = member.lastSessionDate;
+  row[c.notes] = member.notes;
+  return row;
+}
+
+function buildExpiredRowValues(
+  member: Omit<ExpiredMember, 'rowNumber'>,
+  meta: WorkbookMeta,
+  existingRow?: unknown[]
+): (string | number)[] {
+  const c = meta.tabs.expiredColMap ?? DEFAULT_EXPIRED_COL_MAP;
+  const colCount = Math.max(meta.tabs.expiredColumnCount ?? 9, 9, existingRow?.length ?? 0);
+  const row: (string | number)[] = Array.from({ length: colCount }, (_, i) => {
+    const val = existingRow?.[i];
+    return typeof val === 'number' || typeof val === 'string' ? val : '';
+  });
+  row[c.id] = member.id;
+  row[c.name] = member.name;
+  row[c.phone] = formatPhoneWithPlus91(member.phone);
+  row[c.lastPlanName] = member.lastPlanName;
+  row[c.sessionsCompleted] = member.sessionsCompleted;
+  row[c.startDate] = member.startDate;
+  row[c.expiredOn] = member.expiredOn;
+  row[c.reason] = member.reason;
+  row[c.notes] = member.notes;
+  return row;
+}
+
+export async function addActiveMember(
+  token: string,
+  meta: WorkbookMeta,
+  member: Omit<ActiveMember, 'rowNumber'>
+): Promise<void> {
+  const activeTab = requireTab(meta.tabs.activeTitle, 'Active Members');
+  const safeId = encodeURIComponent(meta.spreadsheetId);
+  const rowValues = buildActiveRowValues(member, meta);
+  const lastCol = columnLetter(rowValues.length - 1);
+  const range = encodeURIComponent(`'${activeTab}'!A:${lastCol}`);
+  await sheetsFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
+    token,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        values: [rowValues],
+      }),
+    }
+  );
+}
+
+export async function updateActiveMember(
+  token: string,
+  meta: WorkbookMeta,
+  member: ActiveMember
+): Promise<void> {
+  const activeTab = requireTab(meta.tabs.activeTitle, 'Active Members');
+  const safeId = encodeURIComponent(meta.spreadsheetId);
+  const colCount = Math.max(meta.tabs.activeColumnCount ?? 12, 12);
+  const lastCol = columnLetter(colCount - 1);
+  const range = encodeURIComponent(`'${activeTab}'!A${member.rowNumber}:${lastCol}${member.rowNumber}`);
+
+  let existingRow: unknown[] | undefined;
+  if (colCount > 12) {
+    const current = await sheetsFetch<{ values?: unknown[][] }>(
+      `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${range}`,
+      token
+    );
+    existingRow = current.values?.[0];
+  }
+
+  const rowValues = buildActiveRowValues(member, meta, existingRow);
+  await sheetsFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${range}?valueInputOption=RAW`,
+    token,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        values: [rowValues],
+      }),
+    }
+  );
+}
+
+export async function updateExpiredMember(
+  token: string,
+  meta: WorkbookMeta,
+  member: ExpiredMember
+): Promise<void> {
+  const expiredTab = requireTab(meta.tabs.expiredTitle, 'Expired Members');
+  const safeId = encodeURIComponent(meta.spreadsheetId);
+  const colCount = Math.max(meta.tabs.expiredColumnCount ?? 9, 9);
+  const lastCol = columnLetter(colCount - 1);
+  const range = encodeURIComponent(`'${expiredTab}'!A${member.rowNumber}:${lastCol}${member.rowNumber}`);
+
+  let existingRow: unknown[] | undefined;
+  if (colCount > 9) {
+    const current = await sheetsFetch<{ values?: unknown[][] }>(
+      `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${range}`,
+      token
+    );
+    existingRow = current.values?.[0];
+  }
+
+  const rowValues = buildExpiredRowValues(member, meta, existingRow);
+  await sheetsFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${range}?valueInputOption=RAW`,
+    token,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        values: [rowValues],
+      }),
+    }
+  );
+}
+
+export async function logMemberSession(
+  token: string,
+  meta: WorkbookMeta,
+  member: ActiveMember,
+  staffEmail: string,
+  sessionsToLog: number
+): Promise<ActiveMember> {
+  const nextUsed = Math.round((member.sessionsUsed + sessionsToLog) * 100) / 100;
+  const updatedMember: ActiveMember = {
+    ...member,
+    sessionsUsed: nextUsed,
+    lastSessionDate: todayISO(),
+  };
+
+  await updateActiveMember(token, meta, updatedMember);
+
+  if (meta.tabs.logTitle) {
+    const beforeLeft = Math.max(
+      0,
+      Math.round((member.sessionsTotal - member.sessionsUsed) * 100) / 100
+    );
+    const afterLeft = Math.max(
+      0,
+      Math.round((updatedMember.sessionsTotal - updatedMember.sessionsUsed) * 100) / 100
+    );
+    const changeSummary =
+      member.trackingMode === 'Duration'
+        ? `Logged ${sessionsToLog} hr${sessionsToLog === 1 ? '' : 's'} (total ${updatedMember.sessionsUsed} hrs)`
+        : `Used ${sessionsToLog} hr${sessionsToLog === 1 ? '' : 's'} (${beforeLeft} -> ${afterLeft} hrs left)`;
+
+    const safeId = encodeURIComponent(meta.spreadsheetId);
+    const logRange = encodeURIComponent(`'${meta.tabs.logTitle}'!A:F`);
+    await sheetsFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${logRange}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
+      token,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          values: [
+            [
+              new Date().toLocaleString('en-US', {
+                month: 'short',
+                day: 'numeric',
+                year: 'numeric',
+                hour: 'numeric',
+                minute: '2-digit',
+              }),
+              member.id,
+              member.name,
+              member.planName,
+              changeSummary,
+              staffEmail || 'Staff',
+            ],
+          ],
+        }),
+      }
+    );
+  }
+
+  return updatedMember;
+}
+
+export async function moveMembersToExpired(
+  token: string,
+  meta: WorkbookMeta,
+  items: Array<{ member: ActiveMember; reason: string }>
+): Promise<ExpiredMember[]> {
+  if (items.length === 0) return [];
+  const activeTab = requireTab(meta.tabs.activeTitle, 'Active Members');
+  const expiredTab = requireTab(meta.tabs.expiredTitle, 'Expired Members');
+  const activeSheetId = meta.tabs.sheetIds[activeTab];
+  if (typeof activeSheetId !== 'number') {
+    throw new Error('Could not locate Active Members sheet ID.');
+  }
+
+  const today = todayISO();
+  const safeId = encodeURIComponent(meta.spreadsheetId);
+  const expiredRows = items.map(({ member, reason }) =>
+    buildExpiredRowValues(
+      {
+        id: member.id,
+        name: member.name,
+        phone: member.phone,
+        lastPlanName: member.planName,
+        sessionsCompleted: member.sessionsUsed,
+        startDate: member.startDate,
+        expiredOn: today,
+        reason,
+        notes: member.notes,
+      },
+      meta
+    )
+  );
+  const lastCol = columnLetter((expiredRows[0]?.length ?? 9) - 1);
+  const expiredRange = encodeURIComponent(`'${expiredTab}'!A:${lastCol}`);
+
+  await sheetsFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${expiredRange}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
+    token,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        values: expiredRows,
+      }),
+    }
+  );
+
+  const sortedDesc = [...items].sort((a, b) => b.member.rowNumber - a.member.rowNumber);
+  await sheetsFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}:batchUpdate`,
+    token,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        requests: sortedDesc.map(({ member }) => ({
+          deleteDimension: {
+            range: {
+              sheetId: activeSheetId,
+              dimension: 'ROWS',
+              startIndex: member.rowNumber - 1,
+              endIndex: member.rowNumber,
+            },
+          },
+        })),
+      }),
+    }
+  );
+
+  return items.map(({ member, reason }, i) => ({
+    rowNumber: i + 2,
+    id: member.id,
+    name: member.name,
+    phone: formatPhoneWithPlus91(member.phone),
+    lastPlanName: member.planName,
+    sessionsCompleted: member.sessionsUsed,
+    startDate: member.startDate,
+    expiredOn: today,
+    reason,
+    notes: member.notes,
+  }));
+}
+
+export async function renewExpiredMember(
+  token: string,
+  meta: WorkbookMeta,
+  expiredMember: ExpiredMember,
+  newMember: Omit<ActiveMember, 'rowNumber'>
+): Promise<void> {
+  const expiredTab = requireTab(meta.tabs.expiredTitle, 'Expired Members');
+  const expiredSheetId = meta.tabs.sheetIds[expiredTab];
+  if (typeof expiredSheetId !== 'number') {
+    throw new Error('Could not locate Expired Members sheet ID.');
+  }
+
+  await addActiveMember(token, meta, newMember);
+
+  const safeId = encodeURIComponent(meta.spreadsheetId);
+  await sheetsFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}:batchUpdate`,
+    token,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        requests: [
+          {
+            deleteDimension: {
+              range: {
+                sheetId: expiredSheetId,
+                dimension: 'ROWS',
+                startIndex: expiredMember.rowNumber - 1,
+                endIndex: expiredMember.rowNumber,
+              },
+            },
+          },
+        ],
+      }),
+    }
+  );
+}
+
+export async function savePlansAndTemplate(
+  token: string,
+  meta: WorkbookMeta,
+  plans: PlanConfig[],
+  whatsappTemplate: string,
+  expiryTemplate: string,
+  followupEmail: string
+): Promise<void> {
+  const plansTab = requireTab(meta.tabs.plansTitle, 'Plans');
+  const safeId = encodeURIComponent(meta.spreadsheetId);
+  const range = encodeURIComponent(`'${plansTab}'!A2:F8`);
+  await sheetsFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${range}?valueInputOption=RAW`,
+    token,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        values: plansToRows(plans, whatsappTemplate, expiryTemplate, followupEmail),
+      }),
+    }
+  );
+}

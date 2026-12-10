@@ -1,0 +1,6 @@
+{
+  "name": "Slide & Glide Membership",
+  "description": "Staff-friendly membership tracking and post-session WhatsApp update desk backed by Google Sheets.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
