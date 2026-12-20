@@ -27,7 +27,7 @@ import {
 
 export const DEFAULT_SPREADSHEET_ID =
   extractSpreadsheetId(import.meta.env.VITE_DEFAULT_SPREADSHEET_ID ?? '') ||
-  '1cDbUqB4PejjKlCOXE84rQymf82_wIfvLUWJ7nVC4HFo';
+  '1XRqL1cw5WgQzHpijA_z5iPRiG0HMMWAcaJRVVjkggNI';
 
 export const BRAND_COMMUNICATION_NAME =
   'Slide & Glide - Kids Play & Party Area, Nagarbhavi';
@@ -317,7 +317,7 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function normalizeCommunicationText(
+export function normalizeCommunicationText(
   text: string,
   displayPlan: string,
   plans: PlanConfig[] = DEFAULT_PLANS

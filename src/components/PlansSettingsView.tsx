@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { RotateCcw, Save } from 'lucide-react';
+import { Check, Clock, Copy, RotateCcw, Save } from 'lucide-react';
 import {
   ActiveMember,
   DurationUnit,
@@ -14,12 +14,15 @@ import {
   DEFAULT_PLANS,
 } from '../lib/sheets';
 import { computePlanEndDate, todayISO } from '../lib/dateUtils';
+import { AUTO_EXPIRE_APPS_SCRIPT } from '../lib/autoExpireScript';
 
 interface PlansSettingsViewProps {
   plans: PlanConfig[];
   whatsappTemplate: string;
   expiryTemplate: string;
   followupEmail: string;
+  autoExpireOnSync?: boolean;
+  onToggleAutoExpire?: (enabled: boolean) => void;
   onSaveRequest: (
     plans: PlanConfig[],
     template: string,
@@ -46,12 +49,25 @@ export function PlansSettingsView({
   whatsappTemplate,
   expiryTemplate,
   followupEmail,
+  autoExpireOnSync = true,
+  onToggleAutoExpire,
   onSaveRequest,
 }: PlansSettingsViewProps) {
   const [draftPlans, setDraftPlans] = useState<PlanConfig[]>(plans);
   const [draftTemplate, setDraftTemplate] = useState(whatsappTemplate);
   const [draftExpiryTemplate, setDraftExpiryTemplate] = useState(expiryTemplate);
   const [draftEmail, setDraftEmail] = useState(followupEmail);
+  const [copiedScript, setCopiedScript] = useState(false);
+
+  const handleCopyScript = async () => {
+    try {
+      await navigator.clipboard.writeText(AUTO_EXPIRE_APPS_SCRIPT);
+      setCopiedScript(true);
+      setTimeout(() => setCopiedScript(false), 2500);
+    } catch {
+      // Clipboard fallback ignored
+    }
+  };
 
   useEffect(() => {
     setDraftPlans(plans);
@@ -375,6 +391,91 @@ export function PlansSettingsView({
               {liveExpiryPreview}
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* Automatic Expiry & Daily Google Apps Script */}
+      <section className="rounded-xl border border-[#E6DFEF] bg-white p-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="rounded-lg bg-[#0F766E]/10 p-2 text-[#0F766E]">
+              <Clock className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="font-display text-lg font-semibold text-[#1E1B7A]">
+                Automatic Membership Expiry
+              </h2>
+              <p className="mt-1 text-sm text-[#554D6B]">
+                Automatically move members past their end date (in IST) from{' '}
+                <strong className="font-medium text-[#1F1A38]">Active Members</strong> to{' '}
+                <strong className="font-medium text-[#1F1A38]">Expired Members</strong>.
+              </p>
+            </div>
+          </div>
+
+          {onToggleAutoExpire && (
+            <label className="inline-flex cursor-pointer items-center gap-2.5 shrink-0 select-none">
+              <span className="text-xs font-medium text-[#554D6B]">
+                {autoExpireOnSync ? 'Auto-expire on Sync: ON' : 'Auto-expire on Sync: OFF'}
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoExpireOnSync}
+                onClick={() => onToggleAutoExpire(!autoExpireOnSync)}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                  autoExpireOnSync ? 'bg-[#0F766E]' : 'bg-[#D4CBE0]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                    autoExpireOnSync ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </label>
+          )}
+        </div>
+
+        <div className="mt-5 rounded-xl border border-[#E6DFEF] bg-[#FCFAFD] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold text-[#1E1B7A]">
+                Nightly Google Apps Script (Runs Even When App Is Closed)
+              </p>
+              <p className="mt-0.5 text-xs text-[#554D6B]">
+                1. Open Sheet → <strong>Extensions → Apps Script</strong> · 2. Paste &amp; Save ·
+                3. Run <span className="font-mono text-[#1F1A38]">autoExpireMembers</span> once,
+                then run <span className="font-mono text-[#1F1A38]">setupDailyTrigger</span> once.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleCopyScript()}
+              className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg bg-[#DB2777] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#BE185D] whitespace-nowrap"
+            >
+              {copiedScript ? (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  <span>Apps Script Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>Copy Apps Script</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <details className="mt-3">
+            <summary className="cursor-pointer text-xs font-medium text-[#6D28D9] hover:underline">
+              Preview script code
+            </summary>
+            <pre className="mt-2 max-h-64 overflow-auto rounded-lg border border-[#E6DFEF] bg-white p-3 font-mono text-[11px] leading-relaxed text-[#1F1A38]">
+              {AUTO_EXPIRE_APPS_SCRIPT}
+            </pre>
+          </details>
         </div>
       </section>
     </div>

@@ -13,6 +13,7 @@ import {
   LogOut,
   Plus,
   RefreshCw,
+  Search,
   SlidersHorizontal,
   Users,
 } from 'lucide-react';
@@ -46,6 +47,7 @@ import {
   generateBirthdayId,
   generateMemberId,
   initializeMissingTabs,
+  isLikelyExcelDriveId,
   loadWorkbookData,
   logMemberSession,
   moveMembersToExpired,
@@ -57,6 +59,7 @@ import {
   updateExpiredMember,
 } from './lib/sheets';
 import {
+  daysRemainingIST,
   getMemberHealthStatus,
   isMemberCardActive,
   suggestExpiryReason,
@@ -78,10 +81,20 @@ import { FollowUpReminderModal } from './components/FollowUpReminderModal';
 import { PlansSettingsView } from './components/PlansSettingsView';
 import { SessionLogView } from './components/SessionLogView';
 import { DigitalCardsHubView } from './components/DigitalCardsHubView';
+import { MemberSearchView } from './components/MemberSearchView';
 
-type ActiveView = 'dashboard' | 'active' | 'expired' | 'birthdays' | 'cards' | 'plans' | 'log';
+type ActiveView =
+  | 'dashboard'
+  | 'search'
+  | 'active'
+  | 'expired'
+  | 'birthdays'
+  | 'cards'
+  | 'plans'
+  | 'log';
 
 const ACTIVE_SHEET_STORAGE_KEY = 'sg_active_spreadsheet_id';
+const AUTO_EXPIRE_STORAGE_KEY = 'sg_auto_expire_on_sync';
 const LOGO_SRC = '/assets/aistudio/Raw_logo_1771e965.png';
 const SHEET_OWNER_EMAIL = 'tejas09.ravi@gmail.com';
 
@@ -127,11 +140,29 @@ export default function App() {
   } | null>(null);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [autoExpireOnSync, setAutoExpireOnSync] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    return localStorage.getItem(AUTO_EXPIRE_STORAGE_KEY) !== 'false';
+  });
+  const [autoMovedMembers, setAutoMovedMembers] = useState<ExpiredMember[]>([]);
   const workbookMetaRef = useRef<WorkbookMeta | null>(null);
+  const autoExpireOnSyncRef = useRef(autoExpireOnSync);
+  const autoExpiringRef = useRef(false);
 
   useEffect(() => {
     workbookMetaRef.current = workbookMeta;
   }, [workbookMeta]);
+
+  useEffect(() => {
+    autoExpireOnSyncRef.current = autoExpireOnSync;
+  }, [autoExpireOnSync]);
+
+  const handleToggleAutoExpire = useCallback((next: boolean) => {
+    setAutoExpireOnSync(next);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(AUTO_EXPIRE_STORAGE_KEY, String(next));
+    }
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -158,13 +189,60 @@ export default function App() {
   );
 
   const loadWorkbook = useCallback(
-    async (token: string, spreadsheetId: string) => {
+    async (token: string, spreadsheetId: string, options?: { skipAutoExpire?: boolean }) => {
       setLoadingWorkbook(true);
       setSyncError(null);
       try {
-        const data = await runWithToken(token, (freshToken) =>
+        let data = await runWithToken(token, (freshToken) =>
           loadWorkbookData(freshToken, spreadsheetId)
         );
+
+        // Automatically move members whose expiry date is strictly past today (IST)
+        if (
+          autoExpireOnSyncRef.current &&
+          !options?.skipAutoExpire &&
+          !autoExpiringRef.current &&
+          data.meta.missingTabs.length === 0
+        ) {
+          const pastDateMembers = data.activeMembers.filter((m) => {
+            const daysLeft = daysRemainingIST(m.expiryDate);
+            return daysLeft !== null && daysLeft < 0;
+          });
+
+          if (pastDateMembers.length > 0) {
+            autoExpiringRef.current = true;
+            try {
+              const moved = await runWithToken(token, (freshToken) =>
+                moveMembersToExpired(
+                  freshToken,
+                  data.meta,
+                  pastDateMembers.map((member) => ({
+                    member,
+                    reason: 'End date passed (auto-moved)',
+                  }))
+                )
+              );
+              data = await runWithToken(token, (freshToken) =>
+                loadWorkbookData(freshToken, data.meta.spreadsheetId)
+              );
+              if (moved.length > 0) {
+                setAutoMovedMembers(moved);
+                showToast(
+                  `Auto-moved ${moved.length} past-date member${
+                    moved.length === 1 ? '' : 's'
+                  } to Expired Members`
+                );
+              }
+            } catch (autoErr) {
+              if (!handleAuthFailure(autoErr)) {
+                showToast('Could not auto-move expired members. You can move them manually.');
+              }
+            } finally {
+              autoExpiringRef.current = false;
+            }
+          }
+        }
+
         localStorage.setItem(ACTIVE_SHEET_STORAGE_KEY, data.meta.spreadsheetId);
         setWorkbookMeta(data.meta);
         setActiveMembers(data.activeMembers);
@@ -187,7 +265,7 @@ export default function App() {
         setLoadingWorkbook(false);
       }
     },
-    [handleAuthFailure, runWithToken]
+    [handleAuthFailure, runWithToken, showToast]
   );
 
   const getPreferredSpreadsheetId = useCallback(() => {
@@ -198,7 +276,8 @@ export default function App() {
       if (urlSheetId) return urlSheetId;
     }
     const saved = extractSpreadsheetId(localStorage.getItem(ACTIVE_SHEET_STORAGE_KEY) || '');
-    return saved || DEFAULT_SPREADSHEET_ID;
+    if (saved && !isLikelyExcelDriveId(saved)) return saved;
+    return DEFAULT_SPREADSHEET_ID;
   }, []);
 
   useEffect(() => {
@@ -766,6 +845,8 @@ export default function App() {
   const viewTitle =
     currentView === 'dashboard'
       ? 'Dashboard'
+      : currentView === 'search'
+      ? 'Member Search'
       : currentView === 'active'
       ? 'Active Members'
       : currentView === 'expired'
@@ -913,6 +994,25 @@ export default function App() {
                     }`}
                   />
                   <span>Dashboard</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCurrentView('search')}
+                className={`flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  currentView === 'search'
+                    ? 'bg-white text-[#1E1B7A] shadow-xs'
+                    : 'text-[#554D6B] hover:bg-white/70 hover:text-[#1E1B7A]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Search
+                    className={`h-4 w-4 ${
+                      currentView === 'search' ? 'text-[#DB2777]' : 'text-[#736A8A]'
+                    }`}
+                  />
+                  <span>Member Search</span>
                 </span>
               </button>
 
@@ -1194,6 +1294,37 @@ export default function App() {
             </div>
           )}
 
+          {autoMovedMembers.length > 0 && !showWorkbookPicker && (
+            <div className="mb-5 flex flex-col justify-between gap-3 rounded-xl border border-[#0F766E]/30 bg-[#0F766E]/[0.06] px-5 py-3.5 sm:flex-row sm:items-center">
+              <div className="text-xs text-[#1F1A38]">
+                <span className="font-semibold text-[#0F766E]">
+                  Auto-moved {autoMovedMembers.length} past-date member
+                  {autoMovedMembers.length === 1 ? '' : 's'} to Expired Members:
+                </span>{' '}
+                <span>{autoMovedMembers.map((m) => m.name).join(', ')}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFollowupState({ members: autoMovedMembers, justMoved: true });
+                    setAutoMovedMembers([]);
+                  }}
+                  className="rounded-md bg-[#0F766E] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0D625C] whitespace-nowrap"
+                >
+                  Send Follow-Up Reminders
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAutoMovedMembers([])}
+                  className="rounded-md border border-[#E6DFEF] bg-white px-2.5 py-1.5 text-xs font-medium text-[#554D6B] hover:text-[#1F1A38] whitespace-nowrap"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+
           {workbookMeta && !showWorkbookPicker && workbookMeta.missingTabs.length > 0 && (
             <div className="mb-5 flex flex-col justify-between gap-3 rounded-xl border border-[#B45309]/35 bg-[#B45309]/[0.06] px-5 py-4 sm:flex-row sm:items-center">
               <div>
@@ -1238,6 +1369,7 @@ export default function App() {
           ) : (
             <div className="space-y-6">
               {currentView !== 'dashboard' &&
+                currentView !== 'search' &&
                 currentView !== 'birthdays' &&
                 currentView !== 'cards' && (
                 <div className="grid grid-cols-2 divide-y divide-[#E6DFEF] overflow-hidden rounded-xl border border-[#E6DFEF] bg-white sm:grid-cols-4 sm:divide-x sm:divide-y-0">
@@ -1294,6 +1426,35 @@ export default function App() {
                       suggestedId: generateMemberId(activeMembers, expiredMembers),
                     })
                   }
+                />
+              )}
+
+              {currentView === 'search' && (
+                <MemberSearchView
+                  activeMembers={activeMembers}
+                  expiredMembers={expiredMembers}
+                  plans={plans}
+                  loading={loadingWorkbook}
+                  onLogSession={(member) => setLoggingMember(member)}
+                  onOpenCard={(member) =>
+                    setWhatsappState({ member, justLogged: false })
+                  }
+                  onEditActive={(member) => setMemberFormMode({ kind: 'edit', member })}
+                  onMoveToExpired={handleMoveToExpiredRequest}
+                  onRenewExpired={(expiredMember) =>
+                    setMemberFormMode({ kind: 'renew', expiredMember })
+                  }
+                  onFollowUpExpired={(member) =>
+                    setFollowupState({ members: [member], justMoved: false })
+                  }
+                  onEditExpired={(member) => setEditingExpiredMember(member)}
+                  onAddMember={() =>
+                    setMemberFormMode({
+                      kind: 'add',
+                      suggestedId: generateMemberId(activeMembers, expiredMembers),
+                    })
+                  }
+                  onShowToast={showToast}
                 />
               )}
 
@@ -1367,6 +1528,8 @@ export default function App() {
                   whatsappTemplate={whatsappTemplate}
                   expiryTemplate={expiryTemplate}
                   followupEmail={followupEmail}
+                  autoExpireOnSync={autoExpireOnSync}
+                  onToggleAutoExpire={handleToggleAutoExpire}
                   onSaveRequest={handleSavePlansRequest}
                 />
               )}
