@@ -96,10 +96,12 @@ function cleanCell(val: unknown): string {
 }
 
 function extractSpreadsheetId(raw: string): string {
-  const trimmed = raw.trim();
-  const match = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  const cleaned = raw.trim().replace(/^["'`]+|["'`]+$/g, '').trim();
+  const match = cleaned.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
   if (match?.[1]) return match[1];
-  return /^[a-zA-Z0-9-_]{15,}$/.test(trimmed) ? trimmed : '';
+  const fileMatch = cleaned.match(/\/file\/d\/([a-zA-Z0-9-_]+)/);
+  if (fileMatch?.[1]) return fileMatch[1];
+  return /^[a-zA-Z0-9-_]{15,}$/.test(cleaned) ? cleaned : '';
 }
 
 function quoteSheetTitle(title: string): string {
@@ -229,7 +231,7 @@ function normalizeBenefitsNote(text: string, membershipName: string): string {
     .trim();
 }
 
-const DEFAULT_SPREADSHEET_ID = '1keMgCqMpGqg89p_PCpZ1gP59lUIzkzjf';
+const DEFAULT_SPREADSHEET_ID = '1cDbUqB4PejjKlCOXE84rQymf82_wIfvLUWJ7nVC4HFo';
 
 function getGoogleSheetsConfig(): {
   spreadsheetId: string;

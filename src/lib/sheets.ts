@@ -27,7 +27,7 @@ import {
 
 export const DEFAULT_SPREADSHEET_ID =
   extractSpreadsheetId(import.meta.env.VITE_DEFAULT_SPREADSHEET_ID ?? '') ||
-  '1keMgCqMpGqg89p_PCpZ1gP59lUIzkzjf';
+  '1cDbUqB4PejjKlCOXE84rQymf82_wIfvLUWJ7nVC4HFo';
 
 export const BRAND_COMMUNICATION_NAME =
   'Slide & Glide - Kids Play & Party Area, Nagarbhavi';
@@ -214,16 +214,25 @@ function cleanCell(val: unknown): string {
 }
 
 export function extractSpreadsheetId(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return '';
-  const sheetMatch = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  const cleaned = raw.trim().replace(/^["'`]+|["'`]+$/g, '').trim();
+  if (!cleaned) return '';
+  const sheetMatch = cleaned.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
   if (sheetMatch?.[1]) return sheetMatch[1];
-  const fileMatch = trimmed.match(/\/file\/d\/([a-zA-Z0-9-_]+)/);
+  const fileMatch = cleaned.match(/\/file\/d\/([a-zA-Z0-9-_]+)/);
   if (fileMatch?.[1]) return fileMatch[1];
-  const queryMatch = trimmed.match(/[?&]id=([a-zA-Z0-9-_]+)/);
+  const queryMatch = cleaned.match(/[?&]id=([a-zA-Z0-9-_]+)/);
   if (queryMatch?.[1]) return queryMatch[1];
-  if (/^[a-zA-Z0-9-_]{15,}$/.test(trimmed)) return trimmed;
+  if (/^[a-zA-Z0-9-_]{15,}$/.test(cleaned)) return cleaned;
   return '';
+}
+
+/**
+ * Uploaded Excel (.xlsx/.xls) and Drive-hosted non-native files typically have
+ * 33-character Drive IDs, whereas native Google Sheets usually have 44-character IDs.
+ */
+export function isLikelyExcelDriveId(spreadsheetId: string): boolean {
+  const clean = extractSpreadsheetId(spreadsheetId);
+  return clean.length > 0 && clean.length <= 35;
 }
 
 /**
@@ -713,7 +722,12 @@ function quoteSheetTitle(title: string): string {
   return `'${title.replace(/'/g, "''")}'`;
 }
 
-async function sheetsFetch<T>(url: string, token: string, init?: RequestInit): Promise<T> {
+async function sheetsFetch<T>(
+  url: string,
+  token: string,
+  init?: RequestInit,
+  context?: { spreadsheetId?: string; step?: string }
+): Promise<T> {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,
     ...(init?.headers as Record<string, string> | undefined),
@@ -735,7 +749,7 @@ async function sheetsFetch<T>(url: string, token: string, init?: RequestInit): P
     const body = await res.text().catch(() => '');
     let msg = `Google Sheets API error (${res.status})`;
     try {
-      const parsed = JSON.parse(body);
+      const parsed = JSON.parse(body) as { error?: { message?: string } };
       if (parsed?.error?.message) msg = parsed.error.message;
     } catch {
       // ignore non-json
@@ -746,8 +760,15 @@ async function sheetsFetch<T>(url: string, token: string, init?: RequestInit): P
       );
     }
     if (res.status === 400 && msg.toLowerCase().includes('invalid argument')) {
+      const targetId = context?.spreadsheetId ?? '';
+      const stepLabel = context?.step ? ` while ${context.step}` : '';
+      if (targetId && isLikelyExcelDriveId(targetId)) {
+        throw new Error(
+          `Google Sheets rejected file ID "${targetId}" (${targetId.length} chars)${stepLabel}: ${msg}. This looks like an uploaded Excel (.xlsx) Drive file rather than a native Google Sheet (which has a ~44-character ID). Open it in Google Drive, choose "File → Save as Google Sheets", paste the new link below, and update VITE_DEFAULT_SPREADSHEET_ID in Vercel.`
+        );
+      }
       throw new Error(
-        `Google Sheets rejected the request as invalid (${msg}). Verify that VITE_DEFAULT_SPREADSHEET_ID is only the spreadsheet ID (not a full URL), that the file is a native Google Sheet, and try clicking "Switch" to reconnect.`
+        `Google Sheets rejected the request as invalid${stepLabel} (${msg}). Verify that VITE_DEFAULT_SPREADSHEET_ID is only the native Google Sheet ID (not a full URL or .xlsx file), and try clicking "Switch" to reconnect.`
       );
     }
     if (res.status === 403) {
@@ -1252,20 +1273,44 @@ export async function loadWorkbookData(
   token: string,
   spreadsheetId: string
 ): Promise<LedgerPayload> {
-  const safeId = encodeURIComponent(spreadsheetId);
-  const spreadsheet = await sheetsFetch<{
+  const cleanId = extractSpreadsheetId(spreadsheetId);
+  if (!cleanId) {
+    throw new Error('Invalid Google Sheet ID. Please paste a valid Google Sheet link or ID.');
+  }
+  const safeId = encodeURIComponent(cleanId);
+  type SpreadsheetMetaResponse = {
     spreadsheetId: string;
     spreadsheetUrl: string;
     properties: { title: string };
     sheets: Array<{ properties: { sheetId: number; title: string } }>;
-  }>(
-    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties(sheetId,title)`,
-    token
-  );
+  };
 
-  const existingTitles = spreadsheet.sheets.map((s) => s.properties.title);
+  let spreadsheet: SpreadsheetMetaResponse;
+  try {
+    spreadsheet = await sheetsFetch<SpreadsheetMetaResponse>(
+      `https://sheets.googleapis.com/v4/spreadsheets/${safeId}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties(sheetId,title)`,
+      token,
+      undefined,
+      { spreadsheetId: cleanId, step: 'loading spreadsheet info' }
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : '';
+    if (msg.includes('invalid argument') && !msg.includes('excel')) {
+      // Retry without field mask in case Sheets rejected the fields parameter
+      spreadsheet = await sheetsFetch<SpreadsheetMetaResponse>(
+        `https://sheets.googleapis.com/v4/spreadsheets/${safeId}`,
+        token,
+        undefined,
+        { spreadsheetId: cleanId, step: 'loading spreadsheet info' }
+      );
+    } else {
+      throw err;
+    }
+  }
+
+  const existingTitles = (spreadsheet.sheets ?? []).map((s) => s.properties.title);
   const sheetIds: Record<string, number> = {};
-  for (const s of spreadsheet.sheets) {
+  for (const s of spreadsheet.sheets ?? []) {
     sheetIds[s.properties.title] = s.properties.sheetId;
   }
 
@@ -1302,13 +1347,39 @@ export async function loadWorkbookData(
 
   if (tabsToFetch.length > 0) {
     const query = tabsToFetch.map((t) => `ranges=${encodeURIComponent(t.range)}`).join('&');
-    const batchData = await sheetsFetch<{
-      valueRanges: Array<{ values?: unknown[][] }>;
-    }>(`https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values:batchGet?${query}`, token);
+    try {
+      const batchData = await sheetsFetch<{
+        valueRanges: Array<{ values?: unknown[][] }>;
+      }>(
+        `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values:batchGet?${query}`,
+        token,
+        undefined,
+        { spreadsheetId: cleanId, step: 'reading sheet tabs' }
+      );
 
-    tabsToFetch.forEach((tab, idx) => {
-      valuesByKey[tab.key] = batchData.valueRanges[idx]?.values ?? [];
-    });
+      tabsToFetch.forEach((tab, idx) => {
+        valuesByKey[tab.key] = batchData.valueRanges[idx]?.values ?? [];
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message.toLowerCase() : '';
+      if (msg.includes('invalid argument') && !msg.includes('excel')) {
+        // Fallback: fetch each tab independently so a single odd range doesn't block all tabs
+        await Promise.all(
+          tabsToFetch.map(async (tab) => {
+            const safeRange = encodeURIComponent(tab.range);
+            const singleData = await sheetsFetch<{ values?: unknown[][] }>(
+              `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${safeRange}`,
+              token,
+              undefined,
+              { spreadsheetId: cleanId, step: `reading tab ${tab.range}` }
+            );
+            valuesByKey[tab.key] = singleData.values ?? [];
+          })
+        );
+      } else {
+        throw err;
+      }
+    }
   }
 
   let whatsappTemplate = DEFAULT_WHATSAPP_TEMPLATE;

@@ -191,6 +191,12 @@ export default function App() {
   );
 
   const getPreferredSpreadsheetId = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      const urlSheetId = extractSpreadsheetId(
+        new URLSearchParams(window.location.search).get('sheet') || ''
+      );
+      if (urlSheetId) return urlSheetId;
+    }
     const saved = extractSpreadsheetId(localStorage.getItem(ACTIVE_SHEET_STORAGE_KEY) || '');
     return saved || DEFAULT_SPREADSHEET_ID;
   }, []);
@@ -1075,6 +1081,21 @@ export default function App() {
                   {showWorkbookPicker ? 'Back to Ledger' : 'Switch'}
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const url = `${window.location.origin}/?sheet=${encodeURIComponent(
+                    workbookMeta.spreadsheetId
+                  )}`;
+                  void navigator.clipboard
+                    ?.writeText(url)
+                    .then(() => showToast('Copied multi-device app link with this Sheet ID'))
+                    .catch(() => showToast(`Sheet ID: ${workbookMeta.spreadsheetId}`));
+                }}
+                className="mt-2 text-[11px] font-medium text-[#6D28D9] hover:underline"
+              >
+                Copy link for another device
+              </button>
             </div>
           )}
 

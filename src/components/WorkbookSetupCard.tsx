@@ -1,6 +1,10 @@
 import { useState } from 'react';
-import { FileSpreadsheet, Link2, Plus } from 'lucide-react';
-import { DEFAULT_SPREADSHEET_ID, extractSpreadsheetId } from '../lib/sheets';
+import { AlertTriangle, FileSpreadsheet, Link2, Plus } from 'lucide-react';
+import {
+  DEFAULT_SPREADSHEET_ID,
+  extractSpreadsheetId,
+  isLikelyExcelDriveId,
+} from '../lib/sheets';
 
 interface WorkbookSetupCardProps {
   currentSpreadsheetId?: string;
@@ -111,6 +115,21 @@ export function WorkbookSetupCard({
             </button>
           </div>
         </div>
+
+        {isLikelyExcelDriveId(DEFAULT_SPREADSHEET_ID) && (
+          <div className="mt-3 flex items-start gap-2.5 rounded-lg border border-[#B45309]/30 bg-[#B45309]/[0.06] px-3.5 py-2.5 text-xs leading-relaxed text-[#92400E]">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309]" />
+            <p>
+              <strong className="font-semibold">Tip:</strong> The configured ID{' '}
+              <span className="font-mono">{DEFAULT_SPREADSHEET_ID}</span> (
+              {DEFAULT_SPREADSHEET_ID.length} chars) looks like an uploaded Excel (
+              <span className="font-mono">.xlsx</span>) file on Google Drive rather than a native
+              Google Sheet (usually ~44 chars). Open it in Google Drive, choose{' '}
+              <strong className="font-semibold">File → Save as Google Sheets</strong>, and paste
+              the new Google Sheet link below.
+            </p>
+          </div>
+        )}
 
         <form onSubmit={handleConnect} className="mt-5 space-y-3">
           <label htmlFor="sheet-url-input" className="block text-xs font-medium text-[#554D6B]">
