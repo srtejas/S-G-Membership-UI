@@ -1,6 +1,11 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { AlertCircle, Search, ShieldCheck, X } from 'lucide-react';
+import { AlertCircle, Info, Search, ShieldCheck, X } from 'lucide-react';
 import { PublicDigitalCard } from '../types/membership';
+import {
+  decodeDigitalCardSnapshot,
+  lookupCachedDigitalCardById,
+} from '../lib/sheets';
+import { isMemberCardActive } from '../lib/dateUtils';
 import { DigitalCardDisplay } from './DigitalCardDisplay';
 
 const LOGO_SRC = '/assets/aistudio/Raw_logo_1771e965.png';
@@ -12,8 +17,8 @@ interface CardsApiResponse {
   error?: string;
 }
 
-function getInitialQueryFromLocation(): { id: string; phone: string } {
-  if (typeof window === 'undefined') return { id: '', phone: '' };
+function getInitialQueryFromLocation(): { id: string; phone: string; snapshotToken: string } {
+  if (typeof window === 'undefined') return { id: '', phone: '', snapshotToken: '' };
   const params = new URLSearchParams(window.location.search);
   let id = (params.get('id') ?? '').trim();
   const phone = (params.get('phone') ?? '').trim();
@@ -26,7 +31,14 @@ function getInitialQueryFromLocation(): { id: string; phone: string } {
       id = segment.trim();
     }
   }
-  return { id, phone };
+
+  let snapshotToken = '';
+  const hash = window.location.hash || '';
+  if (hash.startsWith('#card=')) {
+    snapshotToken = hash.slice('#card='.length).trim();
+  }
+
+  return { id, phone, snapshotToken };
 }
 
 export function PublicCardView() {
@@ -36,82 +48,143 @@ export function PublicCardView() {
   const [loading, setLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [unconfigured, setUnconfigured] = useState(false);
+  const [isSnapshotFallback, setIsSnapshotFallback] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [cards, setCards] = useState<PublicDigitalCard[]>([]);
 
-  const fetchCards = useCallback(async (id: string, phone: string, updateHistory = true) => {
-    const cleanId = id.trim();
-    const cleanPhone = phone.trim();
+  const resolveSnapshotOrCache = useCallback(
+    (cleanId: string, snapshotToken: string): PublicDigitalCard | null => {
+      if (snapshotToken) {
+        const decoded = decodeDigitalCardSnapshot(snapshotToken);
+        if (decoded && isMemberCardActive(decoded)) {
+          return decoded;
+        }
+      }
+      if (cleanId) {
+        const cached = lookupCachedDigitalCardById(cleanId);
+        if (cached && isMemberCardActive(cached)) {
+          return cached;
+        }
+      }
+      return null;
+    },
+    []
+  );
 
-    if (!cleanId && !cleanPhone) {
-      setErrorMessage('Enter a Membership ID (e.g. SG-101) or 10-digit Indian mobile number.');
-      setCards([]);
-      setHasSearched(false);
-      return;
-    }
+  const fetchCards = useCallback(
+    async (id: string, phone: string, updateHistory = true, snapshotToken = '') => {
+      const cleanId = id.trim();
+      const cleanPhone = phone.trim();
 
-    if (updateHistory && typeof window !== 'undefined') {
-      const nextParams = new URLSearchParams();
-      if (cleanId) nextParams.set('id', cleanId);
-      if (cleanPhone) nextParams.set('phone', cleanPhone);
-      const nextUrl = `/card?${nextParams.toString()}`;
-      window.history.replaceState({}, '', nextUrl);
-    }
-
-    setLoading(true);
-    setErrorMessage(null);
-    setUnconfigured(false);
-    setHasSearched(true);
-
-    try {
-      const qs = new URLSearchParams();
-      if (cleanId) qs.set('id', cleanId);
-      if (cleanPhone) qs.set('phone', cleanPhone);
-
-      const res = await fetch(`/api/cards?${qs.toString()}`, {
-        method: 'GET',
-        cache: 'no-store',
-      });
-
-      const data = (await res.json()) as CardsApiResponse;
-
-      if (res.status === 503 || data.configured === false) {
-        setUnconfigured(true);
+      if (!cleanId && !cleanPhone && !snapshotToken) {
+        setErrorMessage('Enter a Membership ID (e.g. SG-101) or 10-digit Indian mobile number.');
         setCards([]);
-        setErrorMessage(
-          data.error ??
-            'Live digital card lookup is not configured yet. Please check back shortly or contact the front desk.'
-        );
+        setHasSearched(false);
+        setIsSnapshotFallback(false);
         return;
       }
 
-      if (!res.ok) {
-        setCards([]);
-        setErrorMessage(data.error ?? 'Unable to look up membership card right now.');
+      if (updateHistory && typeof window !== 'undefined') {
+        const nextParams = new URLSearchParams();
+        if (cleanId) nextParams.set('id', cleanId);
+        if (cleanPhone) nextParams.set('phone', cleanPhone);
+        const nextUrl = `/card?${nextParams.toString()}`;
+        window.history.replaceState({}, '', nextUrl);
+      }
+
+      setLoading(true);
+      setErrorMessage(null);
+      setUnconfigured(false);
+      setIsSnapshotFallback(false);
+      setHasSearched(true);
+
+      // If opened with a snapshot token and no id/phone params, try decoding directly first
+      if (!cleanId && !cleanPhone && snapshotToken) {
+        const decoded = decodeDigitalCardSnapshot(snapshotToken);
+        if (decoded && isMemberCardActive(decoded)) {
+          setCards([decoded]);
+          setIsSnapshotFallback(true);
+        } else {
+          setCards([]);
+        }
+        setLoading(false);
         return;
       }
 
-      setCards(Array.isArray(data.cards) ? data.cards : []);
-    } catch {
-      setCards([]);
-      setErrorMessage('Network error while checking your membership card. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+      try {
+        const qs = new URLSearchParams();
+        if (cleanId) qs.set('id', cleanId);
+        if (cleanPhone) qs.set('phone', cleanPhone);
+
+        const res = await fetch(`/api/cards?${qs.toString()}`, {
+          method: 'GET',
+          cache: 'no-store',
+        });
+
+        const data = (await res.json()) as CardsApiResponse;
+
+        if (res.status === 503 || data.configured === false) {
+          const fallbackCard = resolveSnapshotOrCache(cleanId, snapshotToken);
+          if (fallbackCard) {
+            setCards([fallbackCard]);
+            setIsSnapshotFallback(true);
+            setErrorMessage(null);
+            return;
+          }
+
+          if (snapshotToken) {
+            const decoded = decodeDigitalCardSnapshot(snapshotToken);
+            if (decoded && !isMemberCardActive(decoded)) {
+              setCards([]);
+              setErrorMessage(null);
+              return;
+            }
+          }
+
+          setUnconfigured(true);
+          setCards([]);
+          setErrorMessage(
+            'Live phone/ID lookup is not connected yet. Please open the shareable digital card link sent by Slide & Glide - Kids Play & Party Area, Nagarbhavi. (Staff: add GOOGLE_SERVICE_ACCOUNT_JSON on the server to enable live lookups.)'
+          );
+          return;
+        }
+
+        if (!res.ok) {
+          setCards([]);
+          setErrorMessage(data.error ?? 'Unable to look up membership card right now.');
+          return;
+        }
+
+        setCards(Array.isArray(data.cards) ? data.cards : []);
+      } catch {
+        const fallbackCard = resolveSnapshotOrCache(cleanId, snapshotToken);
+        if (fallbackCard) {
+          setCards([fallbackCard]);
+          setIsSnapshotFallback(true);
+          setErrorMessage(null);
+          return;
+        }
+        setCards([]);
+        setErrorMessage('Network error while checking your membership card. Please try again.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [resolveSnapshotOrCache]
+  );
 
   useEffect(() => {
     const initial = getInitialQueryFromLocation();
-    if (initial.id || initial.phone) {
+    if (initial.id || initial.phone || initial.snapshotToken) {
       setIdInput(initial.id);
       setPhoneInput(initial.phone);
-      void fetchCards(initial.id, initial.phone, false);
+      void fetchCards(initial.id, initial.phone, false, initial.snapshotToken);
     }
   }, [fetchCards]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    void fetchCards(idInput, phoneInput, true);
+    void fetchCards(idInput, phoneInput, true, '');
   };
 
   const handleClear = () => {
@@ -120,6 +193,7 @@ export function PublicCardView() {
     setCards([]);
     setErrorMessage(null);
     setUnconfigured(false);
+    setIsSnapshotFallback(false);
     setHasSearched(false);
     if (typeof window !== 'undefined') {
       window.history.replaceState({}, '', '/card');
@@ -274,11 +348,27 @@ export function PublicCardView() {
             cards.map((card) => (
               <DigitalCardDisplay key={`${card.id}-${card.expiryDate}`} card={card} />
             ))}
+
+          {!loading && isSnapshotFallback && cards.length > 0 && (
+            <p className="flex items-center justify-center gap-1.5 text-center text-[11px] text-[#736A8A]">
+              <Info className="h-3.5 w-3.5 shrink-0 text-[#6D28D9]" />
+              <span>
+                Shared card snapshot · Contact Slide &amp; Glide, Nagarbhavi for your latest
+                balance after a visit.
+              </span>
+            </p>
+          )}
         </section>
       </main>
 
       <footer className="border-t border-[#E6DFEF] bg-white px-4 py-4 text-center text-xs text-[#736A8A]">
-        Slide &amp; Glide - Kids Play &amp; Party Area, Nagarbhavi
+        <span>Slide &amp; Glide - Kids Play &amp; Party Area, Nagarbhavi</span>
+        <span className="mx-2 text-[#D4CBE0]" aria-hidden="true">
+          ·
+        </span>
+        <a href="/privacy" className="font-medium text-[#554D6B] hover:text-[#1E1B7A] hover:underline">
+          Privacy Policy
+        </a>
       </footer>
     </div>
   );

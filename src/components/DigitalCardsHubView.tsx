@@ -12,6 +12,7 @@ import { ActiveMember, PlanConfig } from '../types/membership';
 import {
   buildActiveMemberDigitalCard,
   buildDigitalCardShareMessage,
+  buildShareableDigitalCardUrl,
   normalizePhoneForWhatsApp,
 } from '../lib/sheets';
 import { isMemberCardActive, matchesMemberSearch } from '../lib/dateUtils';
@@ -160,7 +161,8 @@ export function DigitalCardsHubView({
         <div className="grid gap-5 md:grid-cols-2">
           {filteredCards.map(({ member, card }) => {
             const digits = normalizePhoneForWhatsApp(member.phone);
-            const shareText = buildDigitalCardShareMessage(card);
+            const shareUrl = buildShareableDigitalCardUrl(card, origin);
+            const shareText = buildDigitalCardShareMessage(card, shareUrl);
             const waHref = digits
               ? `https://wa.me/${digits}?text=${encodeURIComponent(shareText)}`
               : `https://wa.me/?text=${encodeURIComponent(shareText)}`;
@@ -177,7 +179,7 @@ export function DigitalCardsHubView({
                       type="button"
                       onClick={() =>
                         void handleCopy(
-                          card.cardUrl,
+                          shareUrl,
                           linkCopyKey,
                           `Copied digital card link for ${card.name}`
                         )
@@ -198,7 +200,7 @@ export function DigitalCardsHubView({
                     </button>
 
                     <a
-                      href={card.cardUrl}
+                      href={shareUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-[#E6DFEF] bg-white px-2.5 py-1.5 text-xs font-medium text-[#1E1B7A] transition-colors hover:bg-[#FCFAFD] whitespace-nowrap"
@@ -273,11 +275,11 @@ export function DigitalCardsHubView({
         </div>
 
         <p className="mt-3 text-xs leading-relaxed text-[#736A8A]">
-          For live unauthenticated lookups on Vercel, set{' '}
-          <span className="font-mono text-[#1F1A38]">GOOGLE_SPREADSHEET_ID</span> and{' '}
+          Share links generated above open immediately on any phone. To enable live phone/ID API
+          lookups on Vercel, add{' '}
           <span className="font-mono text-[#1F1A38]">GOOGLE_SERVICE_ACCOUNT_JSON</span> in your
-          project environment variables and share the Sheet with the service account email as
-          Viewer.
+          project environment variables (the Sheet ID is already defaulted) and share your Google
+          Sheet with the service account email as Viewer.
         </p>
       </section>
     </div>

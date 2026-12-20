@@ -13,7 +13,8 @@ import {
 } from 'lucide-react';
 import { ActiveMember, PlanConfig } from '../types/membership';
 import {
-  buildDigitalCardUrl,
+  buildActiveMemberDigitalCard,
+  buildShareableDigitalCardUrl,
   buildWhatsAppMessage,
   normalizePhoneForWhatsApp,
   resolveDisplayPlanName,
@@ -127,7 +128,8 @@ export function WhatsAppDrawer({
   };
 
   const isCardActive = isMemberCardActive(member);
-  const digitalCardUrl = buildDigitalCardUrl(member.id);
+  const digitalCard = buildActiveMemberDigitalCard(member, plans);
+  const digitalCardUrl = buildShareableDigitalCardUrl(digitalCard);
 
   const handleCopyText = async () => {
     try {

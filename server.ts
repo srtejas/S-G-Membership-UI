@@ -247,11 +247,13 @@ interface ServiceAccountCreds {
 
 let cachedToken: { token: string; expiresAt: number } | null = null;
 
+const DEFAULT_SPREADSHEET_ID = '1keMgCqMpGqg89p_PCpZ1gP59lUIzkzjf';
+
 function getGoogleSheetsConfig(): {
   spreadsheetId: string;
   creds: ServiceAccountCreds;
 } | null {
-  const rawId = process.env.GOOGLE_SPREADSHEET_ID?.trim() ?? '';
+  const rawId = process.env.GOOGLE_SPREADSHEET_ID?.trim() || DEFAULT_SPREADSHEET_ID;
   const rawJson = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim() ?? '';
   if (!rawId || !rawJson) return null;
 

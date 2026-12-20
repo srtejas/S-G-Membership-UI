@@ -35,6 +35,7 @@ import {
 import {
   addActiveMember,
   addBirthdayEnquiry,
+  cacheActiveDigitalCards,
   createMembershipWorkbook,
   DEFAULT_EXPIRY_WHATSAPP_TEMPLATE,
   DEFAULT_FOLLOWUP_EMAIL,
@@ -174,6 +175,7 @@ export default function App() {
         setExpiryTemplate(data.expiryTemplate);
         setFollowupEmail(data.followupEmail);
         setRecentLogs(data.recentLogs);
+        cacheActiveDigitalCards(data.activeMembers, data.plans);
         setShowWorkbookPicker(false);
       } catch (err) {
         if (!handleAuthFailure(err)) {
@@ -851,7 +853,16 @@ export default function App() {
         </main>
 
         <footer className="mx-auto w-full max-w-5xl text-center text-xs text-[#736A8A]">
-          Slide &amp; Glide · Jump, Play &amp; Celebrate!
+          <span>Slide &amp; Glide · Jump, Play &amp; Celebrate!</span>
+          <span className="mx-2 text-[#D4CBE0]" aria-hidden="true">
+            ·
+          </span>
+          <a
+            href="/privacy"
+            className="font-medium text-[#554D6B] hover:text-[#1E1B7A] hover:underline"
+          >
+            Privacy Policy
+          </a>
         </footer>
       </div>
     );
@@ -1080,6 +1091,15 @@ export default function App() {
               <LogOut className="h-3.5 w-3.5" />
               <span>Sign out</span>
             </button>
+          </div>
+
+          <div className="px-2">
+            <a
+              href="/privacy"
+              className="text-[11px] font-medium text-[#736A8A] hover:text-[#1E1B7A] hover:underline"
+            >
+              Privacy Policy
+            </a>
           </div>
         </div>
       </aside>

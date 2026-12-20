@@ -229,11 +229,13 @@ function normalizeBenefitsNote(text: string, membershipName: string): string {
     .trim();
 }
 
+const DEFAULT_SPREADSHEET_ID = '1keMgCqMpGqg89p_PCpZ1gP59lUIzkzjf';
+
 function getGoogleSheetsConfig(): {
   spreadsheetId: string;
   creds: ServiceAccountCreds;
 } | null {
-  const rawId = process.env.GOOGLE_SPREADSHEET_ID?.trim() ?? '';
+  const rawId = process.env.GOOGLE_SPREADSHEET_ID?.trim() || DEFAULT_SPREADSHEET_ID;
   const rawJson = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim() ?? '';
   if (!rawId || !rawJson) return null;
 

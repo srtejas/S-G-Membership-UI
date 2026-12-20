@@ -421,12 +421,117 @@ export function buildExpiredFollowUpMessage(
   return resolved;
 }
 
+export const DIGITAL_CARD_CACHE_KEY = 'sg_active_digital_cards_v1';
+
+function toBase64UrlUTF8(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromBase64UrlUTF8(encoded: string): string {
+  const padded = encoded.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (padded.length % 4)) % 4;
+  const binary = atob(padded + '='.repeat(padLen));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+export function encodeDigitalCardSnapshot(card: PublicDigitalCard): string {
+  const compact = {
+    v: 1,
+    i: card.id.slice(0, 40),
+    n: card.name.slice(0, 80),
+    m: card.membershipName.slice(0, 60),
+    t: card.trackingMode,
+    u: Math.max(0, Number(card.sessionsUsed) || 0),
+    tot: Math.max(0, Number(card.sessionsTotal) || 0),
+    s: normalizeDateISO(card.startDate),
+    e: normalizeDateISO(card.expiryDate),
+    l: normalizeDateISO(card.lastSessionDate),
+    b: card.benefitsNote.slice(0, 260),
+    p: card.maskedPhone.slice(0, 24),
+  };
+  return toBase64UrlUTF8(JSON.stringify(compact));
+}
+
+export function decodeDigitalCardSnapshot(token: string): PublicDigitalCard | null {
+  try {
+    const cleanToken = token.trim();
+    if (!cleanToken || cleanToken.length > 2000) return null;
+    const raw = JSON.parse(fromBase64UrlUTF8(cleanToken)) as Record<string, unknown>;
+    if (!raw || typeof raw !== 'object') return null;
+
+    const id = typeof raw.i === 'string' ? raw.i.trim().slice(0, 40) : '';
+    const name = typeof raw.n === 'string' ? raw.n.trim().slice(0, 80) : '';
+    if (!id && !name) return null;
+
+    const membershipName =
+      typeof raw.m === 'string' && raw.m.trim() ? raw.m.trim().slice(0, 60) : 'Lite';
+    const modeRaw = typeof raw.t === 'string' ? raw.t : 'Duration';
+    const trackingMode: TrackingMode =
+      modeRaw === 'Sessions' || modeRaw === 'Duration' || modeRaw === 'Both'
+        ? modeRaw
+        : 'Duration';
+    const sessionsUsed = Math.max(0, Number(raw.u) || 0);
+    const sessionsTotal = Math.max(0, Number(raw.tot) || 0);
+    const sessionsRemaining = Math.max(0, sessionsTotal - sessionsUsed);
+    const startDate = normalizeDateISO(raw.s);
+    const expiryDate = normalizeDateISO(raw.e);
+    const lastSessionDate = normalizeDateISO(raw.l);
+    const daysRemainingValue = daysRemainingIST(expiryDate);
+    const benefitsNote =
+      typeof raw.b === 'string' && raw.b.trim()
+        ? normalizeCommunicationText(raw.b.trim().slice(0, 260), membershipName)
+        : trackingMode === 'Duration'
+        ? `Unlimited sessions with your ${membershipName} membership until your validity end date.`
+        : `${sessionsTotal} sessions included with your ${membershipName} membership.`;
+    const maskedPhone = typeof raw.p === 'string' ? raw.p.trim().slice(0, 24) : '';
+
+    return {
+      id,
+      name,
+      membershipName,
+      trackingMode,
+      sessionsUsed,
+      sessionsTotal,
+      sessionsRemaining,
+      startDate,
+      expiryDate,
+      daysRemaining: daysRemainingValue,
+      lastSessionDate,
+      venue: BRAND_COMMUNICATION_NAME,
+      benefitsNote,
+      maskedPhone,
+      cardUrl: buildDigitalCardUrl(id),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function buildDigitalCardUrl(memberId: string, origin?: string): string {
   const base =
     origin ?? (typeof window !== 'undefined' ? window.location.origin : '');
   const cleanId = memberId.trim();
   const path = cleanId ? `/card?id=${encodeURIComponent(cleanId)}` : '/card';
   return base ? `${base}${path}` : path;
+}
+
+export function buildShareableDigitalCardUrl(card: PublicDigitalCard, origin?: string): string {
+  const baseUrl = buildDigitalCardUrl(card.id, origin);
+  try {
+    const encoded = encodeDigitalCardSnapshot(card);
+    return `${baseUrl}#card=${encoded}`;
+  } catch {
+    return baseUrl;
+  }
 }
 
 export function buildActiveMemberDigitalCard(
@@ -464,16 +569,76 @@ export function buildActiveMemberDigitalCard(
   };
 }
 
-export function buildDigitalCardShareMessage(card: PublicDigitalCard): string {
+export function cacheActiveDigitalCards(
+  members: ActiveMember[],
+  plans: PlanConfig[] = DEFAULT_PLANS
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const activeCards = members
+      .filter((m) => {
+        const d = daysRemainingIST(m.expiryDate);
+        if (d !== null && d < 0) return false;
+        if (
+          (m.trackingMode === 'Sessions' || m.trackingMode === 'Both') &&
+          m.sessionsTotal > 0 &&
+          getSessionsLeft(m) <= 0
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .map((m) => buildActiveMemberDigitalCard(m, plans));
+    window.localStorage.setItem(DIGITAL_CARD_CACHE_KEY, JSON.stringify(activeCards));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function lookupCachedDigitalCardById(memberId: string): PublicDigitalCard | null {
+  if (typeof window === 'undefined') return null;
+  const target = memberId.trim().toLowerCase();
+  if (!target) return null;
+  try {
+    const raw = window.localStorage.getItem(DIGITAL_CARD_CACHE_KEY);
+    if (!raw) return null;
+    const list = JSON.parse(raw) as PublicDigitalCard[];
+    if (!Array.isArray(list)) return null;
+    const match = list.find((c) => c?.id?.trim().toLowerCase() === target);
+    if (!match) return null;
+    const daysLeft = daysRemainingIST(match.expiryDate);
+    if (daysLeft !== null && daysLeft < 0) return null;
+    if (
+      (match.trackingMode === 'Sessions' || match.trackingMode === 'Both') &&
+      match.sessionsTotal > 0 &&
+      Math.max(0, match.sessionsTotal - match.sessionsUsed) <= 0
+    ) {
+      return null;
+    }
+    return {
+      ...match,
+      daysRemaining: daysLeft,
+      sessionsRemaining: Math.max(0, match.sessionsTotal - match.sessionsUsed),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function buildDigitalCardShareMessage(
+  card: PublicDigitalCard,
+  shareUrl?: string
+): string {
   const validityText = card.expiryDate
     ? `valid until ${formatDisplayDate(card.expiryDate)}`
     : 'currently active';
+  const url = shareUrl ?? buildShareableDigitalCardUrl(card);
   return [
     `Hi ${card.name}, here is your digital membership card for ${BRAND_COMMUNICATION_NAME}!`,
     '',
     `Membership: ${card.membershipName} (${card.id}) · ${validityText}`,
     `Check your live status & remaining benefits here:`,
-    card.cardUrl,
+    url,
     '',
     `— ${BRAND_COMMUNICATION_NAME}`,
   ].join('\n');
