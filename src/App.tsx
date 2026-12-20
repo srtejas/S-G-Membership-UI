@@ -6,6 +6,7 @@ import {
   BarChart3,
   Cake,
   Check,
+  CreditCard,
   ExternalLink,
   FileSpreadsheet,
   History,
@@ -56,6 +57,7 @@ import {
 } from './lib/sheets';
 import {
   getMemberHealthStatus,
+  isMemberCardActive,
   suggestExpiryReason,
 } from './lib/dateUtils';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
@@ -74,8 +76,9 @@ import { WhatsAppDrawer } from './components/WhatsAppDrawer';
 import { FollowUpReminderModal } from './components/FollowUpReminderModal';
 import { PlansSettingsView } from './components/PlansSettingsView';
 import { SessionLogView } from './components/SessionLogView';
+import { DigitalCardsHubView } from './components/DigitalCardsHubView';
 
-type ActiveView = 'dashboard' | 'active' | 'expired' | 'birthdays' | 'plans' | 'log';
+type ActiveView = 'dashboard' | 'active' | 'expired' | 'birthdays' | 'cards' | 'plans' | 'log';
 
 const ACTIVE_SHEET_STORAGE_KEY = 'sg_active_spreadsheet_id';
 const LOGO_SRC = '/assets/aistudio/Raw_logo_1771e965.png';
@@ -747,6 +750,11 @@ export default function App() {
     [activeMembers]
   );
 
+  const activeCardCount = useMemo(
+    () => activeMembers.filter((m) => isMemberCardActive(m)).length,
+    [activeMembers]
+  );
+
   const viewTitle =
     currentView === 'dashboard'
       ? 'Dashboard'
@@ -756,6 +764,8 @@ export default function App() {
       ? 'Expired Members'
       : currentView === 'birthdays'
       ? 'Birthday Enquiries'
+      : currentView === 'cards'
+      ? 'Digital Cards'
       : currentView === 'plans'
       ? 'Plans & WhatsApp'
       : 'Session Log';
@@ -957,6 +967,28 @@ export default function App() {
                 </span>
                 <span className="ml-3 font-mono text-xs text-[#736A8A] tabular-nums">
                   {openBirthdayCount}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCurrentView('cards')}
+                className={`flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  currentView === 'cards'
+                    ? 'bg-white text-[#1E1B7A] shadow-xs'
+                    : 'text-[#554D6B] hover:bg-white/70 hover:text-[#1E1B7A]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <CreditCard
+                    className={`h-4 w-4 ${
+                      currentView === 'cards' ? 'text-[#DB2777]' : 'text-[#736A8A]'
+                    }`}
+                  />
+                  <span>Digital Cards</span>
+                </span>
+                <span className="ml-3 font-mono text-xs text-[#0F766E] tabular-nums">
+                  {activeCardCount}
                 </span>
               </button>
 
@@ -1164,7 +1196,9 @@ export default function App() {
             />
           ) : (
             <div className="space-y-6">
-              {currentView !== 'dashboard' && currentView !== 'birthdays' && (
+              {currentView !== 'dashboard' &&
+                currentView !== 'birthdays' &&
+                currentView !== 'cards' && (
                 <div className="grid grid-cols-2 divide-y divide-[#E6DFEF] overflow-hidden rounded-xl border border-[#E6DFEF] bg-white sm:grid-cols-4 sm:divide-x sm:divide-y-0">
                   <div className="px-5 py-4">
                     <p className="text-xs font-medium text-[#736A8A]">Active Members</p>
@@ -1274,6 +1308,15 @@ export default function App() {
                   onOpenWhatsApp={(enquiry) =>
                     setBirthdayWhatsAppState({ enquiry, justAdded: false })
                   }
+                />
+              )}
+
+              {currentView === 'cards' && (
+                <DigitalCardsHubView
+                  activeMembers={activeMembers}
+                  plans={plans}
+                  loading={loadingWorkbook}
+                  onShowToast={showToast}
                 />
               )}
 

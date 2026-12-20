@@ -114,3 +114,21 @@ export interface ConfirmRequest {
 }
 
 export type MemberHealthStatus = 'Active' | 'Low Balance' | 'Ready to Expire';
+
+export interface PublicDigitalCard {
+  id: string;
+  name: string;
+  membershipName: string;
+  trackingMode: TrackingMode;
+  sessionsUsed: number;
+  sessionsTotal: number;
+  sessionsRemaining: number;
+  startDate: string;
+  expiryDate: string;
+  daysRemaining: number | null;
+  lastSessionDate: string;
+  venue: string;
+  benefitsNote: string;
+  maskedPhone: string;
+  cardUrl: string;
+}

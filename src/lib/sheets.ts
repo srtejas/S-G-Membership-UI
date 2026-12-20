@@ -8,16 +8,19 @@ import {
   LedgerPayload,
   PlanConfig,
   PlanSlot,
+  PublicDigitalCard,
   SessionLogEntry,
   TrackingMode,
   WorkbookMeta,
 } from '../types/membership';
 import {
   daysRemaining,
+  daysRemainingIST,
   extractIndianLocalDigits,
   formatDisplayDate,
   formatPhoneWithPlus91,
   getSessionsLeft,
+  maskIndianPhone,
   normalizeDateISO,
   todayISO,
 } from './dateUtils';
@@ -416,6 +419,64 @@ export function buildExpiredFollowUpMessage(
   }
 
   return resolved;
+}
+
+export function buildDigitalCardUrl(memberId: string, origin?: string): string {
+  const base =
+    origin ?? (typeof window !== 'undefined' ? window.location.origin : '');
+  const cleanId = memberId.trim();
+  const path = cleanId ? `/card?id=${encodeURIComponent(cleanId)}` : '/card';
+  return base ? `${base}${path}` : path;
+}
+
+export function buildActiveMemberDigitalCard(
+  member: ActiveMember,
+  plans: PlanConfig[] = DEFAULT_PLANS,
+  origin?: string
+): PublicDigitalCard {
+  const displayPlan = resolveDisplayPlanName(member.planName, member.planSlot, plans);
+  const matchedPlan =
+    plans.find((p) => p.slot === member.planSlot) ??
+    DEFAULT_PLANS.find((p) => p.slot === member.planSlot);
+  const rawNote = matchedPlan?.whatsappNote?.trim() ?? '';
+  const benefitsNote = rawNote
+    ? normalizeCommunicationText(rawNote, displayPlan, plans)
+    : member.trackingMode === 'Duration'
+    ? `Unlimited sessions with your ${displayPlan} membership until your validity end date.`
+    : `${member.sessionsTotal} sessions included with your ${displayPlan} membership.`;
+
+  return {
+    id: member.id,
+    name: member.name,
+    membershipName: displayPlan,
+    trackingMode: member.trackingMode,
+    sessionsUsed: member.sessionsUsed,
+    sessionsTotal: member.sessionsTotal,
+    sessionsRemaining: getSessionsLeft(member),
+    startDate: member.startDate,
+    expiryDate: member.expiryDate,
+    daysRemaining: daysRemainingIST(member.expiryDate),
+    lastSessionDate: member.lastSessionDate,
+    venue: BRAND_COMMUNICATION_NAME,
+    benefitsNote,
+    maskedPhone: maskIndianPhone(member.phone),
+    cardUrl: buildDigitalCardUrl(member.id, origin),
+  };
+}
+
+export function buildDigitalCardShareMessage(card: PublicDigitalCard): string {
+  const validityText = card.expiryDate
+    ? `valid until ${formatDisplayDate(card.expiryDate)}`
+    : 'currently active';
+  return [
+    `Hi ${card.name}, here is your digital membership card for ${BRAND_COMMUNICATION_NAME}!`,
+    '',
+    `Membership: ${card.membershipName} (${card.id}) · ${validityText}`,
+    `Check your live status & remaining benefits here:`,
+    card.cardUrl,
+    '',
+    `— ${BRAND_COMMUNICATION_NAME}`,
+  ].join('\n');
 }
 
 export function buildFollowUpEmailLink(

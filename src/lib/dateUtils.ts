@@ -263,3 +263,59 @@ export function matchesMemberSearch(
 
   return false;
 }
+
+/**
+ * Returns today's YYYY-MM-DD date in Asia/Kolkata (IST) so card validity
+ * matches Nagarbhavi, Bengaluru local calendar dates even on UTC servers.
+ */
+export function todayISTISO(): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  } catch {
+    return todayISO();
+  }
+}
+
+export function daysRemainingIST(expiryISO: string): number | null {
+  const normalized = normalizeDateISO(expiryISO);
+  if (!normalized || !/^\d{4}-\d{2}-\d{2}$/.test(normalized)) return null;
+  const expiry = new Date(`${normalized}T00:00:00Z`);
+  if (Number.isNaN(expiry.getTime())) return null;
+  const today = new Date(`${todayISTISO()}T00:00:00Z`);
+  return Math.round((expiry.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+}
+
+export function maskIndianPhone(phone: unknown): string {
+  const local = extractIndianLocalDigits(phone);
+  if (local.length === 10) {
+    return `+91 ••••• ${local.slice(5)}`;
+  }
+  if (local.length >= 4) {
+    return `+91 •••• ${local.slice(-4)}`;
+  }
+  return '';
+}
+
+/**
+ * Strictly returns true only for memberships that are active and NOT expired
+ * (not past expiry date and still having remaining hours when session-tracked).
+ */
+export function isMemberCardActive(
+  member: Pick<ActiveMember, 'trackingMode' | 'sessionsTotal' | 'sessionsUsed' | 'expiryDate'>
+): boolean {
+  const daysLeft = daysRemainingIST(member.expiryDate);
+  if (daysLeft !== null && daysLeft < 0) return false;
+  if (
+    (member.trackingMode === 'Sessions' || member.trackingMode === 'Both') &&
+    member.sessionsTotal > 0 &&
+    getSessionsLeft(member) <= 0
+  ) {
+    return false;
+  }
+  return true;
+}

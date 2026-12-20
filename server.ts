@@ -758,6 +758,426 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
+  const BRAND_VENUE = 'Slide & Glide - Kids Play & Party Area, Nagarbhavi';
+
+  const quoteSheetTitle = (title: string): string => `'${title.replace(/'/g, "''")}'`;
+
+  const normalizeCardDateISO = (raw: unknown): string => {
+    const str = cleanCell(raw);
+    if (!str) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+    const dmy = str.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+    if (dmy) {
+      const first = Number(dmy[1]);
+      const second = Number(dmy[2]);
+      const year = Number(dmy[3]);
+      const day = second > 12 ? second : first;
+      const month = second > 12 ? first : second;
+      if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      }
+    }
+    const parsed = new Date(str);
+    if (!Number.isNaN(parsed.getTime())) {
+      return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(
+        parsed.getDate()
+      ).padStart(2, '0')}`;
+    }
+    return str;
+  };
+
+  const todayIST = (): string => {
+    try {
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date());
+    } catch {
+      return todayISO();
+    }
+  };
+
+  const daysRemainingISTServer = (expiryISO: string): number | null => {
+    const normalized = normalizeCardDateISO(expiryISO);
+    if (!normalized || !/^\d{4}-\d{2}-\d{2}$/.test(normalized)) return null;
+    const expiry = new Date(`${normalized}T00:00:00Z`);
+    if (Number.isNaN(expiry.getTime())) return null;
+    const today = new Date(`${todayIST()}T00:00:00Z`);
+    return Math.round((expiry.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+  };
+
+  const maskIndianPhoneServer = (phone: unknown): string => {
+    const local = extractIndianLocalDigits(phone);
+    if (local.length === 10) return `+91 ••••• ${local.slice(5)}`;
+    if (local.length >= 4) return `+91 •••• ${local.slice(-4)}`;
+    return '';
+  };
+
+  const isGenericPlanLabelServer = (value: string): boolean => {
+    const t = value.trim().toLowerCase();
+    if (!t) return true;
+    return (
+      /^plan\s*[1-4]$/.test(t) ||
+      /^month(ly)?(\s+plan)?$/.test(t) ||
+      /^1\s*month(\s+plan)?$/.test(t) ||
+      t === 'plan'
+    );
+  };
+
+  const resolveDisplayMembershipNameServer = (
+    rawName: string,
+    slot: PlanSlot | undefined,
+    plans: PlanConfig[]
+  ): string => {
+    const cleaned = rawName.trim();
+    if (cleaned && !isGenericPlanLabelServer(cleaned)) {
+      const bySlot = plans.find((p) => p.slot.toLowerCase() === cleaned.toLowerCase());
+      if (bySlot && !isGenericPlanLabelServer(bySlot.name)) return bySlot.name;
+      return cleaned;
+    }
+    if (slot) {
+      const matched = plans.find((p) => p.slot === slot);
+      if (matched && !isGenericPlanLabelServer(matched.name)) return matched.name;
+      const fallback = DEFAULT_PLANS.find((p) => p.slot === slot);
+      if (fallback) return fallback.name;
+    }
+    return 'Lite';
+  };
+
+  const normalizeBenefitsNoteServer = (text: string, membershipName: string): string =>
+    text
+      .replace(/\bPlan\s*1\b/gi, 'Lite')
+      .replace(/\bPlan\s*2\b/gi, 'Standard')
+      .replace(/\bPlan\s*3\b/gi, 'Plus')
+      .replace(/\bPlan\s*4\b/gi, 'Premier')
+      .replace(/\b1\s*month\s+plan\b/gi, `${membershipName} membership`)
+      .replace(/\bmonthly\s+plan\b/gi, `${membershipName} membership`)
+      .replace(/\bplan\b/gi, 'membership')
+      .replace(/Slide\s*&\s*Glide(?!\s*-\s*Kids\s+Play)/gi, BRAND_VENUE)
+      .trim();
+
+  const resolveActiveColMapServer = (headers: string[]): Record<string, number> => {
+    const norm = headers.map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
+    const find = (patterns: RegExp[], fallback: number): number => {
+      const idx = norm.findIndex((h) => h && patterns.some((p) => p.test(h)));
+      return idx >= 0 ? idx : fallback;
+    };
+    return {
+      id: find([/memberid/, /^id$/, /cardid/, /passid/], 0),
+      name: find([/fullname/, /membername/, /childname/, /kidname/, /^name$/], 1),
+      phone: find([/whatsapp/, /^wa/, /phone/, /mobile/, /mob/, /^ph/, /tel/, /contact/], 2),
+      planSlot: find([/planslot/, /slot/, /tier/], 3),
+      planName: find([/planname/, /membership/, /^plan$/, /package/], 4),
+      trackingMode: find([/tracking/, /^mode$/, /type/], 5),
+      sessionsUsed: find([/sessionsused/, /hoursused/, /^used$/, /completed/], 6),
+      sessionsTotal: find([/sessionstotal/, /hourstotal/, /^total$/, /included/, /allotted/], 7),
+      startDate: find([/startdate/, /joined/, /issued/, /^start$/, /^from$/], 8),
+      expiryDate: find([/expiry/, /enddate/, /validtill/, /validuntil/, /^end$/, /^expires/], 9),
+      lastSessionDate: find([/lastsession/, /lastvisit/, /lastplayed/, /lastcheckin/], 10),
+    };
+  };
+
+  const inferPhoneColServer = (rows: unknown[][], defaultIdx: number): number => {
+    const maxCols = rows.reduce((max, r) => Math.max(max, r.length), 0);
+    if (maxCols === 0) return defaultIdx;
+    const sample = rows.slice(0, 25);
+    const countHits = (colIdx: number): number => {
+      let hits = 0;
+      for (const r of sample) {
+        const d = extractIndianLocalDigits(r[colIdx]);
+        if (d.length === 10 && /^[6-9]/.test(d)) hits += 1;
+      }
+      return hits;
+    };
+    if (countHits(defaultIdx) > 0) return defaultIdx;
+    let bestCol = defaultIdx;
+    let bestHits = 0;
+    for (let c = 0; c < maxCols; c++) {
+      const h = countHits(c);
+      if (h > bestHits) {
+        bestHits = h;
+        bestCol = c;
+      }
+    }
+    return bestHits > 0 ? bestCol : defaultIdx;
+  };
+
+  const buildCardOrigin = (req: Request): string => {
+    const protoHeader = String(req.headers['x-forwarded-proto'] ?? '').split(',')[0].trim();
+    const hostHeader = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? '')
+      .split(',')[0]
+      .trim();
+    if (!hostHeader || !/^[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(hostHeader)) return '';
+    const proto = protoHeader === 'https' || protoHeader === 'http' ? protoHeader : req.protocol || 'http';
+    return `${proto}://${hostHeader}`;
+  };
+
+  const handlePublicCardsLookup = async (
+    req: Request,
+    res: Response,
+    rawIdInput: string,
+    rawPhoneInput: string
+  ) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+
+    const rawId = rawIdInput.trim();
+    const rawPhone = rawPhoneInput.trim();
+
+    if (rawId.length > 40) {
+      res.status(400).json({
+        configured: true,
+        error: 'Membership ID must be 40 characters or fewer.',
+        cards: [],
+      });
+      return;
+    }
+
+    if (rawPhone.length > 25) {
+      res.status(400).json({
+        configured: true,
+        error: 'Phone number must be 25 characters or fewer.',
+        cards: [],
+      });
+      return;
+    }
+
+    const queryId = rawId.toLowerCase();
+    const queryPhoneDigits = rawPhone ? extractIndianLocalDigits(rawPhone) : '';
+
+    if (!queryId && !rawPhone) {
+      res.status(400).json({
+        configured: true,
+        error: 'Please provide a membership ID (?id=...) or 10-digit phone number (?phone=...).',
+        cards: [],
+      });
+      return;
+    }
+
+    if (rawPhone && queryPhoneDigits.length !== 10) {
+      res.status(400).json({
+        configured: true,
+        error: 'Please enter a valid 10-digit Indian mobile number.',
+        cards: [],
+      });
+      return;
+    }
+
+    const origin = buildCardOrigin(req);
+
+    const buildPublicCard = (
+      member: Omit<ActiveMember, 'rowNumber' | 'notes'>,
+      plans: PlanConfig[]
+    ) => {
+      const daysRemaining = daysRemainingISTServer(member.expiryDate);
+      const sessionsRemaining = Math.max(0, member.sessionsTotal - member.sessionsUsed);
+      if (daysRemaining !== null && daysRemaining < 0) return null;
+      if (
+        (member.trackingMode === 'Sessions' || member.trackingMode === 'Both') &&
+        member.sessionsTotal > 0 &&
+        sessionsRemaining <= 0
+      ) {
+        return null;
+      }
+
+      const membershipName = resolveDisplayMembershipNameServer(
+        member.planName,
+        member.planSlot,
+        plans
+      );
+      const matchedPlan =
+        plans.find((p) => p.slot === member.planSlot) ??
+        DEFAULT_PLANS.find((p) => p.slot === member.planSlot) ??
+        DEFAULT_PLANS[0];
+      const rawNote = matchedPlan.whatsappNote?.trim() ?? '';
+      const benefitsNote = rawNote
+        ? normalizeBenefitsNoteServer(rawNote, membershipName)
+        : member.trackingMode === 'Duration'
+        ? `Unlimited sessions with your ${membershipName} membership until your validity end date.`
+        : `${member.sessionsTotal} sessions included with your ${membershipName} membership.`;
+
+      const cardPath = member.id ? `/card?id=${encodeURIComponent(member.id)}` : '/card';
+
+      return {
+        id: member.id,
+        name: member.name,
+        membershipName,
+        trackingMode: member.trackingMode,
+        sessionsUsed: member.sessionsUsed,
+        sessionsTotal: member.sessionsTotal,
+        sessionsRemaining,
+        startDate: normalizeCardDateISO(member.startDate),
+        expiryDate: normalizeCardDateISO(member.expiryDate),
+        daysRemaining,
+        lastSessionDate: normalizeCardDateISO(member.lastSessionDate),
+        venue: BRAND_VENUE,
+        benefitsNote,
+        maskedPhone: maskIndianPhoneServer(member.phone),
+        cardUrl: origin ? `${origin}${cardPath}` : cardPath,
+      };
+    };
+
+    try {
+      const cfg = getGoogleSheetsConfig();
+      if (cfg) {
+        const token = await getServiceAccountToken(cfg.creds);
+        const spreadsheet = await sheetsFetch<{
+          sheets: Array<{ properties: { title: string } }>;
+        }>(
+          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+            cfg.spreadsheetId
+          )}?fields=sheets.properties.title`,
+          token
+        );
+
+        const titles = spreadsheet.sheets.map((s) => s.properties.title);
+        const activeTitle = findMatchingTabTitle(titles, 'Active Members', 0);
+        const plansTitle = findMatchingTabTitle(titles, 'Plans', 2);
+
+        const ranges = [`${quoteSheetTitle(activeTitle)}`, `${quoteSheetTitle(plansTitle)}!A2:F`]
+          .map((r) => `ranges=${encodeURIComponent(r)}`)
+          .join('&');
+
+        const batchData = await sheetsFetch<{
+          valueRanges: Array<{ values?: unknown[][] }>;
+        }>(
+          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+            cfg.spreadsheetId
+          )}/values:batchGet?${ranges}`,
+          token
+        );
+
+        const activeAllRows = batchData.valueRanges[0]?.values ?? [];
+        const planRows = batchData.valueRanges[1]?.values ?? [];
+
+        const parsedPlans: PlanConfig[] = DEFAULT_PLANS.map((fallback, idx) => {
+          const row = planRows[idx];
+          if (!row) return fallback;
+          const rawName = cleanCell(row[1]);
+          const rawMode = cleanCell(row[2]);
+          const mode: TrackingMode =
+            rawMode === 'Sessions' || rawMode === 'Duration' || rawMode === 'Both'
+              ? rawMode
+              : fallback.trackingMode;
+          const defaultSessions = Number(row[3] ?? fallback.defaultSessions);
+          return {
+            ...fallback,
+            name: rawName && !isGenericPlanLabelServer(rawName) ? rawName : fallback.name,
+            trackingMode: mode,
+            defaultSessions: Number.isFinite(defaultSessions)
+              ? Math.max(0, defaultSessions)
+              : fallback.defaultSessions,
+            whatsappNote: cleanCell(row[5]) || fallback.whatsappNote,
+          };
+        });
+
+        const headerRow = (activeAllRows[0] ?? []).map((cell) => cleanCell(cell));
+        const dataRows = activeAllRows.slice(1);
+        const colMap = resolveActiveColMapServer(headerRow);
+        const phoneColIdx = inferPhoneColServer(dataRows, colMap.phone);
+
+        const matchedCards = [];
+        for (const row of dataRows) {
+          const id = cleanCell(row[colMap.id]);
+          const name = cleanCell(row[colMap.name]);
+          if (!id && !name) continue;
+          const rawMemberPhone = row[phoneColIdx];
+          const phoneDigits = extractIndianLocalDigits(rawMemberPhone);
+          const idMatches = queryId ? id.toLowerCase() === queryId : true;
+          const phoneMatches = queryPhoneDigits ? phoneDigits === queryPhoneDigits : true;
+          if (!idMatches || !phoneMatches) continue;
+
+          const slotRaw = cleanCell(row[colMap.planSlot]);
+          const slot: PlanSlot =
+            slotRaw === 'Plan 1' ||
+            slotRaw === 'Plan 2' ||
+            slotRaw === 'Plan 3' ||
+            slotRaw === 'Plan 4'
+              ? slotRaw
+              : 'Plan 1';
+          const matchedPlan = parsedPlans.find((p) => p.slot === slot) ?? DEFAULT_PLANS[0];
+          const trackingRaw = cleanCell(row[colMap.trackingMode]);
+          const trackingMode: TrackingMode =
+            trackingRaw === 'Sessions' || trackingRaw === 'Duration' || trackingRaw === 'Both'
+              ? trackingRaw
+              : matchedPlan.trackingMode;
+
+          const card = buildPublicCard(
+            {
+              id,
+              name,
+              phone: String(rawMemberPhone ?? ''),
+              planSlot: slot,
+              planName: cleanCell(row[colMap.planName]),
+              trackingMode,
+              sessionsUsed: Math.max(0, Number(cleanCell(row[colMap.sessionsUsed])) || 0),
+              sessionsTotal: Math.max(0, Number(cleanCell(row[colMap.sessionsTotal])) || 0),
+              startDate: cleanCell(row[colMap.startDate]),
+              expiryDate: cleanCell(row[colMap.expiryDate]),
+              lastSessionDate: cleanCell(row[colMap.lastSessionDate]),
+            },
+            parsedPlans
+          );
+          if (card) matchedCards.push(card);
+        }
+
+        res.status(200).json({
+          configured: true,
+          count: matchedCards.length,
+          cards: matchedCards,
+        });
+        return;
+      }
+
+      const ledger = readLocalLedger();
+      if (ledger.activeMembers.length === 0) {
+        res.status(503).json({
+          configured: false,
+          error:
+            'Live digital card lookup is not configured yet. Please add GOOGLE_SPREADSHEET_ID and GOOGLE_SERVICE_ACCOUNT_JSON to the server environment.',
+          cards: [],
+        });
+        return;
+      }
+
+      const matchedCards = [];
+      for (const m of ledger.activeMembers) {
+        const phoneDigits = extractIndianLocalDigits(m.phone);
+        const idMatches = queryId ? m.id.toLowerCase() === queryId : true;
+        const phoneMatches = queryPhoneDigits ? phoneDigits === queryPhoneDigits : true;
+        if (!idMatches || !phoneMatches) continue;
+        const card = buildPublicCard(m, ledger.plans);
+        if (card) matchedCards.push(card);
+      }
+
+      res.status(200).json({
+        configured: true,
+        count: matchedCards.length,
+        cards: matchedCards,
+      });
+    } catch {
+      res.status(500).json({
+        configured: true,
+        error: 'Unable to load membership card details right now. Please try again shortly.',
+        cards: [],
+      });
+    }
+  };
+
+  app.get('/api/cards', async (req: Request, res: Response) => {
+    const rawId = typeof req.query.id === 'string' ? req.query.id : '';
+    const rawPhone = typeof req.query.phone === 'string' ? req.query.phone : '';
+    await handlePublicCardsLookup(req, res, rawId, rawPhone);
+  });
+
+  app.get('/api/cards/:id', async (req: Request, res: Response) => {
+    const rawId = typeof req.params.id === 'string' ? req.params.id : '';
+    const rawPhone = typeof req.query.phone === 'string' ? req.query.phone : '';
+    await handlePublicCardsLookup(req, res, rawId, rawPhone);
+  });
+
   app.get('/api/ledger', async (_req: Request, res: Response) => {
     try {
       const cfg = getGoogleSheetsConfig();

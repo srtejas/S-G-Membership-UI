@@ -6,12 +6,14 @@ import {
   Download,
   ExternalLink,
   Image as ImageIcon,
+  Link2,
   MessageCircle,
   RotateCcw,
   X,
 } from 'lucide-react';
 import { ActiveMember, PlanConfig } from '../types/membership';
 import {
+  buildDigitalCardUrl,
   buildWhatsAppMessage,
   normalizePhoneForWhatsApp,
   resolveDisplayPlanName,
@@ -22,6 +24,7 @@ import {
   formatPhoneWithPlus91,
   getMemberHealthStatus,
   getSessionsLeft,
+  isMemberCardActive,
 } from '../lib/dateUtils';
 import { renderMembershipCardBlob } from '../lib/membershipCardCanvas';
 
@@ -47,6 +50,7 @@ export function WhatsAppDrawer({
   const [messageText, setMessageText] = useState('');
   const [copiedText, setCopiedText] = useState(false);
   const [copiedImage, setCopiedImage] = useState(false);
+  const [copiedCardLink, setCopiedCardLink] = useState(false);
   const [copyWarning, setCopyWarning] = useState<string | null>(null);
   const [downloadingImage, setDownloadingImage] = useState(false);
   const [imageFeedback, setImageFeedback] = useState<string | null>(null);
@@ -68,6 +72,7 @@ export function WhatsAppDrawer({
     setMessageText(buildWhatsAppMessage(member, template, matchedPlan?.whatsappNote, plans));
     setCopiedText(false);
     setCopiedImage(false);
+    setCopiedCardLink(false);
     setCopyWarning(null);
     setImageFeedback(null);
 
@@ -121,6 +126,9 @@ export function WhatsAppDrawer({
     setMessageText(buildWhatsAppMessage(member, template, matchedPlan?.whatsappNote, plans));
   };
 
+  const isCardActive = isMemberCardActive(member);
+  const digitalCardUrl = buildDigitalCardUrl(member.id);
+
   const handleCopyText = async () => {
     try {
       await navigator.clipboard.writeText(messageText);
@@ -129,6 +137,22 @@ export function WhatsAppDrawer({
     } catch {
       // Clipboard fallback ignored
     }
+  };
+
+  const handleCopyCardLink = async () => {
+    try {
+      await navigator.clipboard.writeText(digitalCardUrl);
+      setCopiedCardLink(true);
+      setTimeout(() => setCopiedCardLink(false), 2000);
+    } catch {
+      // Clipboard fallback ignored
+    }
+  };
+
+  const handleAppendCardLink = () => {
+    if (messageText.includes(digitalCardUrl)) return;
+    const suffix = `\n\nCheck your digital membership card & remaining benefits:\n${digitalCardUrl}`;
+    setMessageText((prev) => `${prev.trimEnd()}${suffix}`);
   };
 
   const triggerBlobDownload = (blob: Blob) => {
@@ -403,6 +427,59 @@ export function WhatsAppDrawer({
             {imageFeedback && <p className="text-xs text-[#0F766E]">{imageFeedback}</p>}
             {copyWarning && <p className="text-xs text-[#B45309]">{copyWarning}</p>}
           </div>
+
+          {isCardActive && (
+            <div className="rounded-lg border border-[#E6DFEF] bg-[#FCFAFD] p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-[#1E1B7A]">
+                  <Link2 className="h-3.5 w-3.5 text-[#0F766E]" />
+                  <span>Digital Membership Card Link</span>
+                </p>
+                <a
+                  href={digitalCardUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F766E] hover:underline whitespace-nowrap"
+                >
+                  <span>Open</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+              <p className="mt-1 truncate font-mono text-[11px] text-[#736A8A]">
+                {digitalCardUrl}
+              </p>
+              <div className="mt-2.5 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopyCardLink}
+                  className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md border border-[#E6DFEF] bg-white px-2.5 py-1 text-xs font-medium text-[#1F1A38] transition-colors hover:bg-[#F5F1FA] whitespace-nowrap"
+                >
+                  {copiedCardLink ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-[#0F766E]" />
+                      <span>Link Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5 text-[#6D28D9]" />
+                      <span>Copy Link</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAppendCardLink}
+                  disabled={messageText.includes(digitalCardUrl)}
+                  className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md border border-[#E6DFEF] bg-white px-2.5 py-1 text-xs font-medium text-[#DB2777] transition-colors hover:bg-[#F5F1FA] disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Link2 className="h-3.5 w-3.5" />
+                  <span>
+                    {messageText.includes(digitalCardUrl) ? 'Added to Message' : 'Add to Message'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {health === 'Ready to Expire' && (
             <div className="rounded-lg border border-[#DC2626]/30 bg-[#DC2626]/5 p-4">
