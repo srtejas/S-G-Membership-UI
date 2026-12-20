@@ -1,5 +1,8 @@
 import {
   ActiveMember,
+  BirthdayEnquiry,
+  BirthdayStatus,
+  DecorationOption,
   DurationUnit,
   ExpiredMember,
   LedgerPayload,
@@ -20,7 +23,8 @@ import {
 } from './dateUtils';
 
 export const DEFAULT_SPREADSHEET_ID =
-  import.meta.env.VITE_DEFAULT_SPREADSHEET_ID?.trim() || '1keMgCqMpGqg89p_PCpZ1gP59lUIzkzjf';
+  extractSpreadsheetId(import.meta.env.VITE_DEFAULT_SPREADSHEET_ID ?? '') ||
+  '1keMgCqMpGqg89p_PCpZ1gP59lUIzkzjf';
 
 export const BRAND_COMMUNICATION_NAME =
   'Slide & Glide - Kids Play & Party Area, Nagarbhavi';
@@ -118,6 +122,63 @@ const LOG_HEADERS = [
   'Change',
   'Staff Email',
 ];
+
+const BIRTHDAY_HEADERS = [
+  'Enquiry ID',
+  'Name',
+  'Phone (+91)',
+  'No. of Kids',
+  'No. of Adults',
+  'Decoration',
+  'Birthday Date',
+  'Preferred Time Slot',
+  'Additional Information',
+  'Status',
+  'Created Date',
+];
+
+export const DEFAULT_BIRTHDAY_ENQUIRY_MESSAGE =
+  "Thanks for the details. We can accommodate 30+ kids inside the play area and their parents in the party hall area. Party venue for 2.5-3 hours, basic decoration of 1 balloon stand, accessories including cake stand etc, cleaning, entry for 15 kids will be charged at 9,999 Rs as an initial offer price. It will be an additional 299 Rs per kid's entry. We encourage you to arrange snacks based on your taste and preferences. We can also get it arranged from a place you prefer and you can pay them directly. We can discuss if you need specific themed decor or anything additional, we will cater for you.";
+
+export function buildBirthdayEnquiryMessage(enquiry?: Partial<BirthdayEnquiry>): string {
+  const greeting = enquiry?.name?.trim()
+    ? `Hi ${enquiry.name.trim()}, thank you for reaching out to ${BRAND_COMMUNICATION_NAME}!`
+    : `Hello from ${BRAND_COMMUNICATION_NAME}!`;
+
+  const detailParts: string[] = [];
+  if (enquiry?.birthdayDate) {
+    detailParts.push(`Date: ${formatDisplayDate(enquiry.birthdayDate)}`);
+  }
+  if (enquiry?.preferredTimeSlot?.trim()) {
+    detailParts.push(`Slot: ${enquiry.preferredTimeSlot.trim()}`);
+  }
+  if (typeof enquiry?.kidsCount === 'number' || typeof enquiry?.adultsCount === 'number') {
+    detailParts.push(
+      `Guests: ${enquiry?.kidsCount ?? 0} kids, ${enquiry?.adultsCount ?? 0} adults`
+    );
+  }
+  if (enquiry?.decoration) {
+    detailParts.push(`Decoration: ${enquiry.decoration}`);
+  }
+
+  const lines = [greeting, '', DEFAULT_BIRTHDAY_ENQUIRY_MESSAGE];
+  if (detailParts.length > 0) {
+    lines.push('', `Your enquiry summary (${enquiry?.id || 'Birthday'}):`, detailParts.join(' · '));
+  }
+  lines.push('', `— ${BRAND_COMMUNICATION_NAME}`);
+  return lines.join('\n');
+}
+
+export function generateBirthdayId(enquiries: BirthdayEnquiry[]): string {
+  const existingNums = enquiries
+    .map((e) => {
+      const num = parseInt(e.id.replace(/[^0-9]/g, ''), 10);
+      return Number.isNaN(num) ? 0 : num;
+    })
+    .filter((n) => n > 0);
+  const next = existingNums.length > 0 ? Math.max(...existingNums) + 1 : 101;
+  return `BD-${next}`;
+}
 
 const NULL_TOKENS = new Set([
   'null',
@@ -422,14 +483,22 @@ export function generateMemberId(active: ActiveMember[], expired: ExpiredMember[
   return `SG-${next}`;
 }
 
+function quoteSheetTitle(title: string): string {
+  return `'${title.replace(/'/g, "''")}'`;
+}
+
 async function sheetsFetch<T>(url: string, token: string, init?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+    ...(init?.headers as Record<string, string> | undefined),
+  };
+  if (init?.body && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json';
+  }
+
   const res = await fetch(url, {
     ...init,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
+    headers,
   });
 
   if (res.status === 401) {
@@ -448,6 +517,11 @@ async function sheetsFetch<T>(url: string, token: string, init?: RequestInit): P
     if (res.status === 400 && msg.toLowerCase().includes('not supported for this document')) {
       throw new Error(
         'This Google Drive file is not a native Google Sheet (for example, an uploaded Excel .xlsx file). Open it in Google Drive, choose "File → Save as Google Sheets", and paste the new Google Sheet link.'
+      );
+    }
+    if (res.status === 400 && msg.toLowerCase().includes('invalid argument')) {
+      throw new Error(
+        `Google Sheets rejected the request as invalid (${msg}). Verify that VITE_DEFAULT_SPREADSHEET_ID is only the spreadsheet ID (not a full URL), that the file is a native Google Sheet, and try clicking "Switch" to reconnect.`
       );
     }
     if (res.status === 403) {
@@ -848,6 +922,106 @@ function resolveExpiredColumnMap(
   return { colMap, colCount: maxIdx + 1, hasHeaderRow: true };
 }
 
+const DEFAULT_BIRTHDAY_COL_MAP: Record<string, number> = {
+  id: 0,
+  name: 1,
+  phone: 2,
+  kidsCount: 3,
+  adultsCount: 4,
+  decoration: 5,
+  birthdayDate: 6,
+  preferredTimeSlot: 7,
+  additionalInfo: 8,
+  status: 9,
+  createdAt: 10,
+};
+
+function normalizeDecorationOption(raw: string): DecorationOption {
+  const lower = raw.trim().toLowerCase();
+  if (lower.includes('3') && lower.includes('arch')) return '3 Arch';
+  if (lower.includes('custom')) return 'Custom';
+  return 'Basic Arch';
+}
+
+function normalizeBirthdayStatus(raw: string): BirthdayStatus {
+  const lower = raw.trim().toLowerCase();
+  if (lower.includes('completed') || lower.includes('booked') || lower.includes('confirm')) {
+    return 'Completed Booking';
+  }
+  return 'Enquiry';
+}
+
+function resolveBirthdayColumnMap(
+  headerRow: unknown[] | undefined,
+  sampleDataRows: unknown[][] = []
+): {
+  colMap: Record<string, number>;
+  colCount: number;
+  hasHeaderRow: boolean;
+} {
+  if (!looksLikeHeaderRow(headerRow)) {
+    return {
+      colMap: { ...DEFAULT_BIRTHDAY_COL_MAP },
+      colCount: 11,
+      hasHeaderRow: Boolean(headerRow && headerRow.length === 0),
+    };
+  }
+
+  const headers = (headerRow ?? []).map((h) => cleanCell(h).toLowerCase());
+  const findCol = (matcher: (h: string) => boolean): number | undefined => {
+    const idx = headers.findIndex(matcher);
+    return idx >= 0 ? idx : undefined;
+  };
+
+  const detected: Partial<Record<string, number>> = {
+    id: findCol((h) => h === 'id' || h.includes('enquiry id') || h.includes('booking id')),
+    name: findCol((h) => h === 'name' || h.includes('full name') || h.includes('contact')),
+    phone: findPhoneColumnIndex(headers),
+    kidsCount: findCol((h) => h.includes('kid') || h.includes('child')),
+    adultsCount: findCol((h) => h.includes('adult') || h.includes('parent')),
+    decoration: findCol((h) => h.includes('decor') || h.includes('arch')),
+    birthdayDate: findCol((h) => h.includes('birthday') || h.includes('party date') || h === 'date'),
+    preferredTimeSlot: findCol((h) => h.includes('time') || h.includes('slot')),
+    additionalInfo: findCol((h) => h.includes('additional') || h.includes('info') || h.includes('note')),
+    status: findCol((h) => h.includes('status') || h.includes('stage')),
+    createdAt: findCol((h) => h.includes('created') || h.includes('added')),
+  };
+
+  const usedIndices = new Set(
+    Object.values(detected).filter((v): v is number => typeof v === 'number')
+  );
+
+  if (typeof detected.phone !== 'number' && sampleDataRows.length > 0) {
+    const inferred = inferPhoneColumnFromSampleRows(sampleDataRows, usedIndices, headers.length);
+    if (typeof inferred === 'number') {
+      detected.phone = inferred;
+      usedIndices.add(inferred);
+    }
+  }
+
+  const colMap: Record<string, number> = {};
+  const keys = Object.keys(DEFAULT_BIRTHDAY_COL_MAP);
+  let nextFallback = headers.length;
+
+  for (const key of keys) {
+    const found = detected[key];
+    if (typeof found === 'number') {
+      colMap[key] = found;
+    } else {
+      const defIdx = DEFAULT_BIRTHDAY_COL_MAP[key];
+      if (!usedIndices.has(defIdx)) {
+        colMap[key] = defIdx;
+        usedIndices.add(defIdx);
+      } else {
+        colMap[key] = nextFallback++;
+      }
+    }
+  }
+
+  const maxIdx = Math.max(headers.length - 1, ...Object.values(colMap), 10);
+  return { colMap, colCount: maxIdx + 1, hasHeaderRow: true };
+}
+
 export async function loadWorkbookData(
   token: string,
   spreadsheetId: string
@@ -873,24 +1047,31 @@ export async function loadWorkbookData(
   const expiredTitle = findMatchingTab(existingTitles, 'expired', 'Expired Members');
   const plansTitle = findMatchingTab(existingTitles, 'plan', 'Plans');
   const logTitle = findMatchingTab(existingTitles, 'log', 'Session Log');
+  const birthdayTitle = findMatchingTab(existingTitles, 'birthday', 'Birthday Enquiries');
 
   const missingTabs: string[] = [];
   if (!activeTitle) missingTabs.push('Active Members');
   if (!expiredTitle) missingTabs.push('Expired Members');
   if (!plansTitle) missingTabs.push('Plans');
   if (!logTitle) missingTabs.push('Session Log');
+  if (!birthdayTitle) missingTabs.push('Birthday Enquiries');
 
-  const tabsToFetch: Array<{ key: 'active' | 'expired' | 'plans' | 'log'; range: string }> = [];
-  if (activeTitle) tabsToFetch.push({ key: 'active', range: `'${activeTitle}'!A1:Z` });
-  if (expiredTitle) tabsToFetch.push({ key: 'expired', range: `'${expiredTitle}'!A1:Z` });
-  if (plansTitle) tabsToFetch.push({ key: 'plans', range: `'${plansTitle}'!A2:F` });
-  if (logTitle) tabsToFetch.push({ key: 'log', range: `'${logTitle}'!A2:F` });
+  const tabsToFetch: Array<{
+    key: 'active' | 'expired' | 'plans' | 'log' | 'birthday';
+    range: string;
+  }> = [];
+  if (activeTitle) tabsToFetch.push({ key: 'active', range: quoteSheetTitle(activeTitle) });
+  if (expiredTitle) tabsToFetch.push({ key: 'expired', range: quoteSheetTitle(expiredTitle) });
+  if (plansTitle) tabsToFetch.push({ key: 'plans', range: `${quoteSheetTitle(plansTitle)}!A2:F` });
+  if (logTitle) tabsToFetch.push({ key: 'log', range: `${quoteSheetTitle(logTitle)}!A2:F` });
+  if (birthdayTitle) tabsToFetch.push({ key: 'birthday', range: quoteSheetTitle(birthdayTitle) });
 
-  const valuesByKey: Record<'active' | 'expired' | 'plans' | 'log', unknown[][]> = {
+  const valuesByKey: Record<'active' | 'expired' | 'plans' | 'log' | 'birthday', unknown[][]> = {
     active: [],
     expired: [],
     plans: [],
     log: [],
+    birthday: [],
   };
 
   if (tabsToFetch.length > 0) {
@@ -1026,6 +1207,39 @@ export async function loadWorkbookData(
       };
     });
 
+  const birthdayHeaderIdx = findHeaderRowIndex(valuesByKey.birthday);
+  const birthdayHeaderRow =
+    birthdayHeaderIdx >= 0 ? valuesByKey.birthday[birthdayHeaderIdx] : undefined;
+  const birthdayStartIdx = birthdayHeaderIdx >= 0 ? birthdayHeaderIdx + 1 : 0;
+  const birthdayLayout = resolveBirthdayColumnMap(
+    birthdayHeaderRow,
+    valuesByKey.birthday.slice(birthdayStartIdx)
+  );
+
+  const birthdayEnquiries: BirthdayEnquiry[] = valuesByKey.birthday
+    .slice(birthdayStartIdx)
+    .map((row, sliceIdx) => {
+      const c = birthdayLayout.colMap;
+      const id = cleanCell(row[c.id]);
+      const name = cleanCell(row[c.name]);
+      if (!id && !name) return null;
+      return {
+        rowNumber: sliceIdx + birthdayStartIdx + 1,
+        id: id || `BD-${sliceIdx + 101}`,
+        name,
+        phone: formatPhoneWithPlus91(row[c.phone]),
+        kidsCount: Math.max(0, Number(cleanCell(row[c.kidsCount]) || 0) || 0),
+        adultsCount: Math.max(0, Number(cleanCell(row[c.adultsCount]) || 0) || 0),
+        decoration: normalizeDecorationOption(cleanCell(row[c.decoration])),
+        birthdayDate: normalizeDateISO(row[c.birthdayDate]),
+        preferredTimeSlot: cleanCell(row[c.preferredTimeSlot]),
+        additionalInfo: cleanCell(row[c.additionalInfo]),
+        status: normalizeBirthdayStatus(cleanCell(row[c.status])),
+        createdAt: normalizeDateISO(row[c.createdAt]) || todayISO(),
+      } satisfies BirthdayEnquiry;
+    })
+    .filter((item): item is BirthdayEnquiry => item !== null);
+
   return {
     meta: {
       spreadsheetId: spreadsheet.spreadsheetId,
@@ -1037,15 +1251,19 @@ export async function loadWorkbookData(
         expiredTitle,
         plansTitle,
         logTitle,
+        birthdayTitle,
         sheetIds,
         activeColMap: activeLayout.colMap,
         activeColumnCount: activeLayout.colCount,
         expiredColMap: expiredLayout.colMap,
         expiredColumnCount: expiredLayout.colCount,
+        birthdayColMap: birthdayLayout.colMap,
+        birthdayColumnCount: birthdayLayout.colCount,
       },
     },
     activeMembers,
     expiredMembers,
+    birthdayEnquiries,
     plans: parsedPlans,
     whatsappTemplate,
     expiryTemplate,
@@ -1095,6 +1313,8 @@ export async function initializeMissingTabs(
       });
     } else if (title === 'Session Log') {
       headerPayloads.push({ range: "'Session Log'!A1:F1", values: [LOG_HEADERS] });
+    } else if (title === 'Birthday Enquiries') {
+      headerPayloads.push({ range: "'Birthday Enquiries'!A1:K1", values: [BIRTHDAY_HEADERS] });
     }
   }
 
@@ -1128,6 +1348,7 @@ export async function createMembershipWorkbook(
         { properties: { title: 'Expired Members', gridProperties: { frozenRowCount: 1 } } },
         { properties: { title: 'Plans', gridProperties: { frozenRowCount: 1 } } },
         { properties: { title: 'Session Log', gridProperties: { frozenRowCount: 1 } } },
+        { properties: { title: 'Birthday Enquiries', gridProperties: { frozenRowCount: 1 } } },
       ],
     }),
   });
@@ -1156,6 +1377,7 @@ export async function createMembershipWorkbook(
             ],
           },
           { range: "'Session Log'!A1:F1", values: [LOG_HEADERS] },
+          { range: "'Birthday Enquiries'!A1:K1", values: [BIRTHDAY_HEADERS] },
         ],
       }),
     }
@@ -1176,6 +1398,7 @@ export async function createMembershipWorkbook(
       expiredTitle: 'Expired Members',
       plansTitle: 'Plans',
       logTitle: 'Session Log',
+      birthdayTitle: 'Birthday Enquiries',
       sheetIds,
     },
   };
@@ -1248,14 +1471,14 @@ async function getNextWritableRow(
   spreadsheetId: string,
   tabTitle: string,
   defaultHeaders: string[],
-  kind: 'active' | 'expired'
+  kind: 'active' | 'expired' | 'birthday'
 ): Promise<{
   nextRowNumber: number;
   colMap: Record<string, number>;
   colCount: number;
 }> {
   const safeId = encodeURIComponent(spreadsheetId);
-  const readRange = encodeURIComponent(`'${tabTitle}'!A1:Z`);
+  const readRange = encodeURIComponent(quoteSheetTitle(tabTitle));
   const data = await sheetsFetch<{ values?: unknown[][] }>(
     `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${readRange}`,
     token
@@ -1275,7 +1498,12 @@ async function getNextWritableRow(
     );
     return {
       nextRowNumber: 2,
-      colMap: kind === 'active' ? { ...DEFAULT_ACTIVE_COL_MAP } : { ...DEFAULT_EXPIRED_COL_MAP },
+      colMap:
+        kind === 'active'
+          ? { ...DEFAULT_ACTIVE_COL_MAP }
+          : kind === 'expired'
+          ? { ...DEFAULT_EXPIRED_COL_MAP }
+          : { ...DEFAULT_BIRTHDAY_COL_MAP },
       colCount: defaultHeaders.length,
     };
   }
@@ -1286,7 +1514,9 @@ async function getNextWritableRow(
   const layout =
     kind === 'active'
       ? resolveActiveColumnMap(headerRow, rows.slice(startIdx))
-      : resolveExpiredColumnMap(headerRow, rows.slice(startIdx));
+      : kind === 'expired'
+      ? resolveExpiredColumnMap(headerRow, rows.slice(startIdx))
+      : resolveBirthdayColumnMap(headerRow, rows.slice(startIdx));
 
   let lastNonEmptyRow1Based = headerIdx >= 0 ? headerIdx + 1 : 0;
   for (let i = 0; i < rows.length; i++) {
@@ -1301,6 +1531,112 @@ async function getNextWritableRow(
     colMap: layout.colMap,
     colCount: layout.colCount,
   };
+}
+
+function buildBirthdayRowValues(
+  enquiry: Omit<BirthdayEnquiry, 'rowNumber'>,
+  meta: WorkbookMeta,
+  existingRow?: unknown[]
+): (string | number)[] {
+  const c = meta.tabs.birthdayColMap ?? DEFAULT_BIRTHDAY_COL_MAP;
+  const colCount = Math.max(meta.tabs.birthdayColumnCount ?? 11, 11, existingRow?.length ?? 0);
+  const row: (string | number)[] = Array.from({ length: colCount }, (_, i) => {
+    const val = existingRow?.[i];
+    if (typeof val === 'number') return val;
+    if (typeof val === 'string') return NULL_TOKENS.has(val.trim().toLowerCase()) ? '' : val;
+    return '';
+  });
+  row[c.id] = enquiry.id;
+  row[c.name] = enquiry.name;
+  row[c.phone] = formatPhoneWithPlus91(enquiry.phone);
+  row[c.kidsCount] = enquiry.kidsCount;
+  row[c.adultsCount] = enquiry.adultsCount;
+  row[c.decoration] = enquiry.decoration;
+  row[c.birthdayDate] = enquiry.birthdayDate;
+  row[c.preferredTimeSlot] = enquiry.preferredTimeSlot;
+  row[c.additionalInfo] = enquiry.additionalInfo;
+  row[c.status] = enquiry.status;
+  row[c.createdAt] = enquiry.createdAt || todayISO();
+  return row;
+}
+
+export async function addBirthdayEnquiry(
+  token: string,
+  meta: WorkbookMeta,
+  enquiry: Omit<BirthdayEnquiry, 'rowNumber'>
+): Promise<BirthdayEnquiry> {
+  const birthdayTab = requireTab(meta.tabs.birthdayTitle, 'Birthday Enquiries');
+  const safeId = encodeURIComponent(meta.spreadsheetId);
+  const target = await getNextWritableRow(
+    token,
+    meta.spreadsheetId,
+    birthdayTab,
+    BIRTHDAY_HEADERS,
+    'birthday'
+  );
+  const liveMeta: WorkbookMeta = {
+    ...meta,
+    tabs: {
+      ...meta.tabs,
+      birthdayColMap: target.colMap,
+      birthdayColumnCount: target.colCount,
+    },
+  };
+  const rowValues = buildBirthdayRowValues(enquiry, liveMeta);
+  const lastCol = columnLetter(rowValues.length - 1);
+  const range = encodeURIComponent(
+    `'${birthdayTab}'!A${target.nextRowNumber}:${lastCol}${target.nextRowNumber}`
+  );
+  await sheetsFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${range}?valueInputOption=RAW`,
+    token,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        values: [rowValues],
+      }),
+    }
+  );
+  return {
+    ...enquiry,
+    phone: formatPhoneWithPlus91(enquiry.phone),
+    rowNumber: target.nextRowNumber,
+  };
+}
+
+export async function updateBirthdayEnquiry(
+  token: string,
+  meta: WorkbookMeta,
+  enquiry: BirthdayEnquiry
+): Promise<void> {
+  const birthdayTab = requireTab(meta.tabs.birthdayTitle, 'Birthday Enquiries');
+  const safeId = encodeURIComponent(meta.spreadsheetId);
+  const colCount = Math.max(meta.tabs.birthdayColumnCount ?? 11, 11);
+  const lastCol = columnLetter(colCount - 1);
+  const range = encodeURIComponent(
+    `'${birthdayTab}'!A${enquiry.rowNumber}:${lastCol}${enquiry.rowNumber}`
+  );
+
+  let existingRow: unknown[] | undefined;
+  if (colCount > 11) {
+    const current = await sheetsFetch<{ values?: unknown[][] }>(
+      `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${range}`,
+      token
+    );
+    existingRow = current.values?.[0];
+  }
+
+  const rowValues = buildBirthdayRowValues(enquiry, meta, existingRow);
+  await sheetsFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${range}?valueInputOption=RAW`,
+    token,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        values: [rowValues],
+      }),
+    }
+  );
 }
 
 export async function addActiveMember(

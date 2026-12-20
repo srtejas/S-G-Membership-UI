@@ -52,6 +52,25 @@ export interface SessionLogEntry {
   staffEmail: string;
 }
 
+export type DecorationOption = 'Basic Arch' | '3 Arch' | 'Custom';
+
+export type BirthdayStatus = 'Enquiry' | 'Completed Booking';
+
+export interface BirthdayEnquiry {
+  rowNumber: number;
+  id: string;
+  name: string;
+  phone: string;
+  kidsCount: number;
+  adultsCount: number;
+  decoration: DecorationOption;
+  birthdayDate: string;
+  preferredTimeSlot: string;
+  additionalInfo: string;
+  status: BirthdayStatus;
+  createdAt: string;
+}
+
 export interface WorkbookMeta {
   spreadsheetId: string;
   title: string;
@@ -62,11 +81,14 @@ export interface WorkbookMeta {
     expiredTitle: string;
     plansTitle: string;
     logTitle: string;
+    birthdayTitle: string;
     sheetIds: Record<string, number>;
     activeColMap?: Record<string, number>;
     activeColumnCount?: number;
     expiredColMap?: Record<string, number>;
     expiredColumnCount?: number;
+    birthdayColMap?: Record<string, number>;
+    birthdayColumnCount?: number;
   };
 }
 
@@ -74,6 +96,7 @@ export interface LedgerPayload {
   meta: WorkbookMeta;
   activeMembers: ActiveMember[];
   expiredMembers: ExpiredMember[];
+  birthdayEnquiries: BirthdayEnquiry[];
   plans: PlanConfig[];
   whatsappTemplate: string;
   expiryTemplate: string;

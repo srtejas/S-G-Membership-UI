@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Archive,
   BarChart3,
+  Cake,
   Check,
   ExternalLink,
   FileSpreadsheet,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import {
   ActiveMember,
+  BirthdayEnquiry,
   ConfirmRequest,
   ExpiredMember,
   PlanConfig,
@@ -31,12 +33,15 @@ import {
 } from './lib/auth';
 import {
   addActiveMember,
+  addBirthdayEnquiry,
   createMembershipWorkbook,
   DEFAULT_EXPIRY_WHATSAPP_TEMPLATE,
   DEFAULT_FOLLOWUP_EMAIL,
   DEFAULT_PLANS,
   DEFAULT_SPREADSHEET_ID,
   DEFAULT_WHATSAPP_TEMPLATE,
+  extractSpreadsheetId,
+  generateBirthdayId,
   generateMemberId,
   initializeMissingTabs,
   loadWorkbookData,
@@ -46,6 +51,7 @@ import {
   savePlansAndTemplate,
   SheetsAuthError,
   updateActiveMember,
+  updateBirthdayEnquiry,
   updateExpiredMember,
 } from './lib/sheets';
 import {
@@ -58,6 +64,9 @@ import { WorkbookSetupCard } from './components/WorkbookSetupCard';
 import { DashboardView } from './components/DashboardView';
 import { ActiveMembersTable } from './components/ActiveMembersTable';
 import { ExpiredMembersTable } from './components/ExpiredMembersTable';
+import { BirthdayBookingsView } from './components/BirthdayBookingsView';
+import { BirthdayFormModal, BirthdayFormMode } from './components/BirthdayFormModal';
+import { BirthdayWhatsAppModal } from './components/BirthdayWhatsAppModal';
 import { MemberFormModal, MemberFormMode } from './components/MemberFormModal';
 import { EditExpiredMemberModal } from './components/EditExpiredMemberModal';
 import { LogSessionModal } from './components/LogSessionModal';
@@ -66,7 +75,7 @@ import { FollowUpReminderModal } from './components/FollowUpReminderModal';
 import { PlansSettingsView } from './components/PlansSettingsView';
 import { SessionLogView } from './components/SessionLogView';
 
-type ActiveView = 'dashboard' | 'active' | 'expired' | 'plans' | 'log';
+type ActiveView = 'dashboard' | 'active' | 'expired' | 'birthdays' | 'plans' | 'log';
 
 const ACTIVE_SHEET_STORAGE_KEY = 'sg_active_spreadsheet_id';
 const LOGO_SRC = '/assets/aistudio/Raw_logo_1771e965.png';
@@ -87,6 +96,7 @@ export default function App() {
 
   const [activeMembers, setActiveMembers] = useState<ActiveMember[]>([]);
   const [expiredMembers, setExpiredMembers] = useState<ExpiredMember[]>([]);
+  const [birthdayEnquiries, setBirthdayEnquiries] = useState<BirthdayEnquiry[]>([]);
   const [plans, setPlans] = useState<PlanConfig[]>(DEFAULT_PLANS);
   const [whatsappTemplate, setWhatsappTemplate] = useState(DEFAULT_WHATSAPP_TEMPLATE);
   const [expiryTemplate, setExpiryTemplate] = useState(DEFAULT_EXPIRY_WHATSAPP_TEMPLATE);
@@ -96,6 +106,11 @@ export default function App() {
   const [currentView, setCurrentView] = useState<ActiveView>('dashboard');
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
   const [memberFormMode, setMemberFormMode] = useState<MemberFormMode | null>(null);
+  const [birthdayFormMode, setBirthdayFormMode] = useState<BirthdayFormMode | null>(null);
+  const [birthdayWhatsAppState, setBirthdayWhatsAppState] = useState<{
+    enquiry: BirthdayEnquiry;
+    justAdded: boolean;
+  } | null>(null);
   const [editingExpiredMember, setEditingExpiredMember] = useState<ExpiredMember | null>(null);
   const [loggingMember, setLoggingMember] = useState<ActiveMember | null>(null);
   const [whatsappState, setWhatsappState] = useState<{
@@ -150,6 +165,7 @@ export default function App() {
         setWorkbookMeta(data.meta);
         setActiveMembers(data.activeMembers);
         setExpiredMembers(data.expiredMembers);
+        setBirthdayEnquiries(data.birthdayEnquiries);
         setPlans(data.plans);
         setWhatsappTemplate(data.whatsappTemplate);
         setExpiryTemplate(data.expiryTemplate);
@@ -170,7 +186,8 @@ export default function App() {
   );
 
   const getPreferredSpreadsheetId = useCallback(() => {
-    return localStorage.getItem(ACTIVE_SHEET_STORAGE_KEY) || DEFAULT_SPREADSHEET_ID;
+    const saved = extractSpreadsheetId(localStorage.getItem(ACTIVE_SHEET_STORAGE_KEY) || '');
+    return saved || DEFAULT_SPREADSHEET_ID;
   }, []);
 
   useEffect(() => {
@@ -220,6 +237,7 @@ export default function App() {
     setWorkbookMeta(null);
     setActiveMembers([]);
     setExpiredMembers([]);
+    setBirthdayEnquiries([]);
     setRecentLogs([]);
     setSyncError(null);
   };
@@ -260,11 +278,13 @@ export default function App() {
 
     setConfirmRequest({
       title: 'Initialize Slide & Glide tabs in this Google Sheet?',
-      description: `This will add the missing tabs to "${workbookMeta.title}" and populate column headers and the 4 default plans.`,
+      description: `This will add the missing tab(s) to "${workbookMeta.title}" and populate column headers.`,
       details: [
         `Target sheet: ${workbookMeta.title}`,
         `Tabs to add: ${workbookMeta.missingTabs.join(', ')}`,
-        'Plans populated: Lite (1 mo), Standard (10 / 3 mo), Plus (20 / 6 mo), Premier (365 days)',
+        ...(workbookMeta.missingTabs.includes('Plans')
+          ? ['Plans populated: Lite (1 mo), Standard (10 / 3 mo), Plus (20 / 6 mo), Premier (365 days)']
+          : []),
       ],
       confirmLabel: 'Initialize Tabs',
       onConfirm: async () => {
@@ -288,11 +308,11 @@ export default function App() {
     setConfirmRequest({
       title: 'Create new Google Sheet workbook?',
       description:
-        'This creates a new spreadsheet in your Google account with four formatted tabs ready for staff tracking.',
+        'This creates a new spreadsheet in your Google account with five formatted tabs ready for staff tracking.',
       details: [
         `Spreadsheet name: ${customTitle}`,
-        'Tabs: Active Members, Expired Members, Plans, Session Log',
-        'Plans configured: Lite (1 mo), Standard (10 / 3 mo), Plus (20 / 6 mo), Premier (365 days)',
+        'Tabs: Active Members, Expired Members, Plans, Session Log, Birthday Enquiries',
+        'Memberships configured: Lite (1 mo), Standard (10 / 3 mo), Plus (20 / 6 mo), Premier (365 days)',
       ],
       confirmLabel: 'Create Google Sheet',
       onConfirm: async () => {
@@ -603,6 +623,120 @@ export default function App() {
     });
   };
 
+  const handleBirthdayFormSubmit = (payload: {
+    kind: 'add' | 'edit';
+    rowNumber?: number;
+    data: Omit<BirthdayEnquiry, 'rowNumber'>;
+  }) => {
+    const token = requireToken();
+    if (!token || !workbookMeta) return;
+
+    if (payload.kind === 'add') {
+      setConfirmRequest({
+        title: `Save birthday enquiry for ${payload.data.name}?`,
+        description:
+          'This appends the birthday enquiry to the Birthday Enquiries tab in your Google Sheet and opens the standard WhatsApp reply.',
+        details: [
+          `ID: ${payload.data.id} · Phone: ${payload.data.phone}`,
+          `Date: ${payload.data.birthdayDate}${
+            payload.data.preferredTimeSlot ? ` · ${payload.data.preferredTimeSlot}` : ''
+          }`,
+          `Guests: ${payload.data.kidsCount} kids, ${payload.data.adultsCount} adults · ${payload.data.decoration}`,
+          `Status: ${payload.data.status}`,
+        ],
+        confirmLabel: 'Save Enquiry',
+        onConfirm: async () => {
+          try {
+            const saved = await runWithToken(token, async (freshToken) => {
+              const created = await addBirthdayEnquiry(freshToken, workbookMeta, payload.data);
+              await loadWorkbook(freshToken, workbookMeta.spreadsheetId);
+              return created;
+            });
+            setBirthdayFormMode(null);
+            setBirthdayWhatsAppState({ enquiry: saved, justAdded: true });
+            showToast(`Saved birthday enquiry for ${payload.data.name}`);
+          } catch (err) {
+            handleAuthFailure(err);
+            throw err;
+          }
+        },
+      });
+    } else if (payload.kind === 'edit' && payload.rowNumber) {
+      const rowNum = payload.rowNumber;
+      setConfirmRequest({
+        title: `Save changes for ${payload.data.name}?`,
+        description: `This updates row ${rowNum} in the Birthday Enquiries tab of your Google Sheet.`,
+        details: [
+          `ID: ${payload.data.id} · Phone: ${payload.data.phone}`,
+          `Date: ${payload.data.birthdayDate}${
+            payload.data.preferredTimeSlot ? ` · ${payload.data.preferredTimeSlot}` : ''
+          }`,
+          `Guests: ${payload.data.kidsCount} kids, ${payload.data.adultsCount} adults · ${payload.data.decoration}`,
+          `Status: ${payload.data.status}`,
+        ],
+        confirmLabel: 'Save Changes',
+        onConfirm: async () => {
+          try {
+            await runWithToken(token, async (freshToken) => {
+              await updateBirthdayEnquiry(freshToken, workbookMeta, {
+                ...payload.data,
+                rowNumber: rowNum,
+              });
+              await loadWorkbook(freshToken, workbookMeta.spreadsheetId);
+            });
+            setBirthdayFormMode(null);
+            showToast(`Updated birthday record for ${payload.data.name}`);
+          } catch (err) {
+            handleAuthFailure(err);
+            throw err;
+          }
+        },
+      });
+    }
+  };
+
+  const handleToggleBirthdayStatus = (enquiry: BirthdayEnquiry) => {
+    const token = requireToken();
+    if (!token || !workbookMeta) return;
+    const nextStatus =
+      enquiry.status === 'Completed Booking' ? 'Enquiry' : 'Completed Booking';
+
+    setConfirmRequest({
+      title:
+        nextStatus === 'Completed Booking'
+          ? `Mark ${enquiry.name} as Completed Booking?`
+          : `Reopen ${enquiry.name} as Enquiry?`,
+      description: `This updates the status in row ${enquiry.rowNumber} of the Birthday Enquiries tab.`,
+      details: [
+        `ID: ${enquiry.id} · Phone: ${enquiry.phone}`,
+        `Birthday Date: ${enquiry.birthdayDate} · ${enquiry.decoration}`,
+        `Status change: ${enquiry.status} → ${nextStatus}`,
+      ],
+      confirmLabel:
+        nextStatus === 'Completed Booking' ? 'Mark Completed Booking' : 'Reopen Enquiry',
+      onConfirm: async () => {
+        try {
+          await runWithToken(token, async (freshToken) => {
+            await updateBirthdayEnquiry(freshToken, workbookMeta, {
+              ...enquiry,
+              status: nextStatus,
+            });
+            await loadWorkbook(freshToken, workbookMeta.spreadsheetId);
+          });
+          showToast(`Updated ${enquiry.name} to ${nextStatus}`);
+        } catch (err) {
+          handleAuthFailure(err);
+          throw err;
+        }
+      },
+    });
+  };
+
+  const openBirthdayCount = useMemo(
+    () => birthdayEnquiries.filter((e) => e.status === 'Enquiry').length,
+    [birthdayEnquiries]
+  );
+
   const attentionCount = useMemo(
     () => activeMembers.filter((m) => getMemberHealthStatus(m) !== 'Active').length,
     [activeMembers]
@@ -620,6 +754,8 @@ export default function App() {
       ? 'Active Members'
       : currentView === 'expired'
       ? 'Expired Members'
+      : currentView === 'birthdays'
+      ? 'Birthday Enquiries'
       : currentView === 'plans'
       ? 'Plans & WhatsApp'
       : 'Session Log';
@@ -799,6 +935,28 @@ export default function App() {
                 </span>
                 <span className="ml-3 font-mono text-xs text-[#736A8A] tabular-nums">
                   {expiredMembers.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCurrentView('birthdays')}
+                className={`flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  currentView === 'birthdays'
+                    ? 'bg-white text-[#1E1B7A] shadow-xs'
+                    : 'text-[#554D6B] hover:bg-white/70 hover:text-[#1E1B7A]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Cake
+                    className={`h-4 w-4 ${
+                      currentView === 'birthdays' ? 'text-[#DB2777]' : 'text-[#736A8A]'
+                    }`}
+                  />
+                  <span>Birthdays</span>
+                </span>
+                <span className="ml-3 font-mono text-xs text-[#736A8A] tabular-nums">
+                  {openBirthdayCount}
                 </span>
               </button>
 
@@ -1006,7 +1164,7 @@ export default function App() {
             />
           ) : (
             <div className="space-y-6">
-              {currentView !== 'dashboard' && (
+              {currentView !== 'dashboard' && currentView !== 'birthdays' && (
                 <div className="grid grid-cols-2 divide-y divide-[#E6DFEF] overflow-hidden rounded-xl border border-[#E6DFEF] bg-white sm:grid-cols-4 sm:divide-x sm:divide-y-0">
                   <div className="px-5 py-4">
                     <p className="text-xs font-medium text-[#736A8A]">Active Members</p>
@@ -1099,6 +1257,26 @@ export default function App() {
                 />
               )}
 
+              {currentView === 'birthdays' && (
+                <BirthdayBookingsView
+                  enquiries={birthdayEnquiries}
+                  loading={loadingWorkbook}
+                  missingBirthdayTab={workbookMeta.missingTabs.includes('Birthday Enquiries')}
+                  onInitializeTabs={handleRequestInitializeTabs}
+                  onAddEnquiry={() =>
+                    setBirthdayFormMode({
+                      kind: 'add',
+                      suggestedId: generateBirthdayId(birthdayEnquiries),
+                    })
+                  }
+                  onEditEnquiry={(enquiry) => setBirthdayFormMode({ kind: 'edit', enquiry })}
+                  onToggleStatus={handleToggleBirthdayStatus}
+                  onOpenWhatsApp={(enquiry) =>
+                    setBirthdayWhatsAppState({ enquiry, justAdded: false })
+                  }
+                />
+              )}
+
               {currentView === 'plans' && (
                 <PlansSettingsView
                   plans={plans}
@@ -1158,6 +1336,20 @@ export default function App() {
         expiryTemplate={expiryTemplate}
         justMoved={followupState?.justMoved}
         onClose={() => setFollowupState(null)}
+      />
+
+      {/* Birthday Enquiry Add / Edit Modal */}
+      <BirthdayFormModal
+        mode={birthdayFormMode}
+        onClose={() => setBirthdayFormMode(null)}
+        onSubmit={handleBirthdayFormSubmit}
+      />
+
+      {/* Birthday Standard WhatsApp Communication Modal */}
+      <BirthdayWhatsAppModal
+        enquiry={birthdayWhatsAppState?.enquiry ?? null}
+        justAdded={birthdayWhatsAppState?.justAdded}
+        onClose={() => setBirthdayWhatsAppState(null)}
       />
 
       {/* Mandatory Confirmation Guard for all Google Sheet Writes */}

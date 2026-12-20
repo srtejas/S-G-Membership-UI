@@ -25,7 +25,7 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
-void setPersistence(auth, browserLocalPersistence).catch(() => undefined);
+const persistenceReady = setPersistence(auth, browserLocalPersistence).catch(() => undefined);
 
 let isSigningIn = false;
 // Strictly in-memory token cache (never persisted to localStorage/sessionStorage).
@@ -44,8 +44,8 @@ function buildGoogleProvider(options?: {
   if (options?.selectAccount) {
     params.prompt = 'select_account';
   }
-  if (options?.loginHint && !options?.selectAccount) {
-    params.login_hint = options.loginHint;
+  if (options?.loginHint && options.loginHint.includes('@') && !options?.selectAccount) {
+    params.login_hint = options.loginHint.trim();
   }
   if (Object.keys(params).length > 0) {
     provider.setCustomParameters(params);
@@ -80,6 +80,7 @@ export async function googleSignIn(options?: {
 }): Promise<{ user: User; accessToken: string } | null> {
   isSigningIn = true;
   try {
+    await persistenceReady;
     const provider = buildGoogleProvider({
       selectAccount: options?.selectAccount,
       loginHint: options?.selectAccount ? null : auth.currentUser?.email,
@@ -93,7 +94,8 @@ export async function googleSignIn(options?: {
     cachedTokenExpiresAt = Date.now() + 55 * 60 * 1000;
     return { user: result.user, accessToken: cachedAccessToken };
   } catch (err) {
-    const code = (err as { code?: string } | null)?.code;
+    const code = (err as { code?: string } | null)?.code ?? '';
+    const message = err instanceof Error ? err.message : String(err ?? '');
     if (code === 'auth/unauthorized-domain') {
       const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
       throw new Error(
@@ -103,6 +105,16 @@ export async function googleSignIn(options?: {
     if (code === 'auth/popup-blocked') {
       throw new Error(
         'Sign-in popup was blocked by your browser. Allow popups for this site and click Sign in with Google again.'
+      );
+    }
+    if (
+      code === 'auth/invalid-credential' ||
+      code === 'auth/argument-error' ||
+      message.toLowerCase().includes('invalid argument')
+    ) {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      throw new Error(
+        `Google sign-in returned an invalid argument error (${code || 'INVALID_ARGUMENT'}). Check that "${host}" is added under Firebase Authorized Domains and Google Cloud OAuth Authorized JavaScript Origins, and verify the account is allowed on the OAuth consent screen (project ${firebaseConfig.projectId}).`
       );
     }
     throw err;
