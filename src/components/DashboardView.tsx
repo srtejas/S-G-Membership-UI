@@ -7,6 +7,8 @@ import {
   Clock,
   CreditCard,
   Plus,
+  Search,
+  X,
 } from 'lucide-react';
 import { ActiveMember, PlanConfig, PlanSlot } from '../types/membership';
 import {
@@ -15,6 +17,7 @@ import {
   formatPhoneWithPlus91,
   getMemberHealthStatus,
   getSessionsLeft,
+  matchesMemberSearch,
 } from '../lib/dateUtils';
 
 interface DashboardViewProps {
@@ -48,11 +51,19 @@ export function DashboardView({
   onAddMember,
 }: DashboardViewProps) {
   const [selectedPlan, setSelectedPlan] = useState<'ALL' | PlanSlot>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
 
   const filteredMembers = useMemo(() => {
-    if (selectedPlan === 'ALL') return activeMembers;
-    return activeMembers.filter((m) => m.planSlot === selectedPlan);
-  }, [activeMembers, selectedPlan]);
+    return activeMembers.filter((m) => {
+      if (selectedPlan !== 'ALL' && m.planSlot !== selectedPlan) return false;
+      return matchesMemberSearch(searchQuery, {
+        name: m.name,
+        id: m.id,
+        phone: m.phone,
+        planName: m.planName,
+      });
+    });
+  }, [activeMembers, selectedPlan, searchQuery]);
 
   const readyToExpireList = useMemo(
     () => filteredMembers.filter((m) => getMemberHealthStatus(m) === 'Ready to Expire'),
@@ -174,16 +185,42 @@ export function DashboardView({
 
   return (
     <div className="space-y-6">
-      {/* Plan Filter Header */}
-      <div className="flex flex-col gap-3 rounded-xl border border-[#E6DFEF] bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="font-display text-base font-semibold text-[#1E1B7A]">
-            Active Membership Overview
-          </h2>
-          <p className="mt-0.5 text-xs text-[#736A8A]">
-            Filter totals, plan breakdown, and renewal follow-ups by membership plan.
-          </p>
+      {/* Search & Plan Filter Header */}
+      <div className="flex flex-col gap-3 rounded-xl border border-[#E6DFEF] bg-white p-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <h2 className="font-display text-base font-semibold text-[#1E1B7A]">
+              Active Membership Overview
+            </h2>
+            <p className="mt-0.5 text-xs text-[#736A8A]">
+              Quickly find any member by name or phone number, or filter by membership.
+            </p>
+          </div>
+
+          <div className="relative w-full lg:max-w-sm">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#736A8A]" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search by name, phone number, or ID..."
+              aria-label="Search members by name, phone number, or ID"
+              className="min-h-10 w-full rounded-lg border border-[#E6DFEF] bg-[#FCFAFD] pl-9 pr-9 text-sm text-[#1F1A38] placeholder:text-[#736A8A] focus:border-[#DB2777] focus:bg-white focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#736A8A] hover:bg-[#F5F1FA] hover:text-[#1F1A38]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
         </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E6DFEF] pt-3">
 
         <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#F5F1FA] p-1">
           <button
@@ -214,6 +251,13 @@ export function DashboardView({
               </button>
             );
           })}
+        </div>
+        {searchQuery.trim() && (
+          <p className="text-xs text-[#736A8A] tabular-nums">
+            Showing {filteredMembers.length} match{filteredMembers.length === 1 ? '' : 'es'} for
+            &ldquo;{searchQuery.trim()}&rdquo;
+          </p>
+        )}
         </div>
       </div>
 
@@ -554,10 +598,14 @@ export function DashboardView({
         ) : filteredMembers.length === 0 ? (
           <div className="px-6 py-12 text-center">
             <p className="text-sm font-medium text-[#1F1A38]">
-              No active members in {activePlanLabel}
+              {searchQuery.trim()
+                ? `No active members match "${searchQuery.trim()}"`
+                : `No active members in ${activePlanLabel}`}
             </p>
             <p className="mt-1 text-xs text-[#736A8A]">
-              Select another plan above or add a new member to get started.
+              {searchQuery.trim()
+                ? 'Try a different name, phone number, or clear your search filter.'
+                : 'Select another membership above or add a new member to get started.'}
             </p>
           </div>
         ) : (

@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy, ExternalLink, Mail, MessageCircle, X } from 'lucide-react';
-import { ExpiredMember } from '../types/membership';
+import { ExpiredMember, PlanConfig } from '../types/membership';
 import {
+  BRAND_COMMUNICATION_NAME,
   buildExpiredFollowUpMessage,
   buildFollowUpEmailLink,
   normalizePhoneForWhatsApp,
+  resolveDisplayPlanName,
 } from '../lib/sheets';
 import { formatDisplayDate, formatPhoneWithPlus91 } from '../lib/dateUtils';
 
 interface FollowUpReminderModalProps {
   members: ExpiredMember[] | null;
+  plans?: PlanConfig[];
   recipientEmail: string;
   expiryTemplate: string;
   justMoved?: boolean;
@@ -18,6 +21,7 @@ interface FollowUpReminderModalProps {
 
 export function FollowUpReminderModal({
   members,
+  plans,
   recipientEmail,
   expiryTemplate,
   justMoved = false,
@@ -31,25 +35,25 @@ export function FollowUpReminderModal({
   useEffect(() => {
     if (!members || members.length === 0) return;
     if (members.length === 1) {
-      setCustomMessage(buildExpiredFollowUpMessage(members[0], expiryTemplate));
+      setCustomMessage(buildExpiredFollowUpMessage(members[0], expiryTemplate, plans));
     } else {
       const summaryLines = members
         .map((m) => {
-          const msg = buildExpiredFollowUpMessage(m, expiryTemplate);
+          const msg = buildExpiredFollowUpMessage(m, expiryTemplate, plans);
           return `${m.name} (${m.id} · ${formatPhoneWithPlus91(m.phone) || 'Missing +91 phone'}):\n${msg}`;
         })
         .join('\n\n');
       setCustomMessage(summaryLines);
     }
     setCopied(false);
-  }, [members, expiryTemplate]);
+  }, [members, expiryTemplate, plans]);
 
   if (!members || members.length === 0) return null;
 
   const emailTo = recipientEmail.trim() || 'tejas09.ravi@gmail.com';
   const mailtoHref = singleMember
-    ? buildFollowUpEmailLink(emailTo, [singleMember], customMessage)
-    : buildFollowUpEmailLink(emailTo, members, expiryTemplate);
+    ? buildFollowUpEmailLink(emailTo, [singleMember], customMessage, plans)
+    : buildFollowUpEmailLink(emailTo, members, expiryTemplate, plans);
 
   const singleWaDigits = singleMember ? normalizePhoneForWhatsApp(singleMember.phone) : '';
   const singleWaHref = singleWaDigits
@@ -58,7 +62,7 @@ export function FollowUpReminderModal({
 
   const handleCopy = async () => {
     try {
-      const header = `Follow-up reminder for ${emailTo}\n\n`;
+      const header = `${BRAND_COMMUNICATION_NAME}\nFollow-up reminder for ${emailTo}\n\n`;
       await navigator.clipboard.writeText(`${header}${customMessage}`);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
@@ -109,7 +113,7 @@ export function FollowUpReminderModal({
                 </span>
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#554D6B]">
-                <span>{m.lastPlanName}</span>
+                <span>{resolveDisplayPlanName(m.lastPlanName, undefined, plans)}</span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums">
                   Expired {formatDisplayDate(m.expiredOn)}

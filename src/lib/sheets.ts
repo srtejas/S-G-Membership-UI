@@ -22,6 +22,9 @@ import {
 export const DEFAULT_SPREADSHEET_ID =
   import.meta.env.VITE_DEFAULT_SPREADSHEET_ID?.trim() || '1keMgCqMpGqg89p_PCpZ1gP59lUIzkzjf';
 
+export const BRAND_COMMUNICATION_NAME =
+  'Slide & Glide - Kids Play & Party Area, Nagarbhavi';
+
 export const DEFAULT_PLANS: PlanConfig[] = [
   {
     slot: 'Plan 1',
@@ -30,7 +33,7 @@ export const DEFAULT_PLANS: PlanConfig[] = [
     defaultSessions: 0,
     durationValue: 1,
     durationUnit: 'months',
-    whatsappNote: 'Unlimited sessions until your 1-month Lite plan end date.',
+    whatsappNote: 'Unlimited sessions with your Lite membership until your end date.',
   },
   {
     slot: 'Plan 2',
@@ -39,7 +42,8 @@ export const DEFAULT_PLANS: PlanConfig[] = [
     defaultSessions: 10,
     durationValue: 3,
     durationUnit: 'months',
-    whatsappNote: 'Ends after 10 sessions or on your 3-month end date, whichever comes first.',
+    whatsappNote:
+      'Standard membership ends after 10 sessions or on your end date, whichever comes first.',
   },
   {
     slot: 'Plan 3',
@@ -48,7 +52,8 @@ export const DEFAULT_PLANS: PlanConfig[] = [
     defaultSessions: 20,
     durationValue: 6,
     durationUnit: 'months',
-    whatsappNote: 'Ends after 20 sessions or on your 6-month end date, whichever comes first.',
+    whatsappNote:
+      'Plus membership ends after 20 sessions or on your end date, whichever comes first.',
   },
   {
     slot: 'Plan 4',
@@ -57,15 +62,15 @@ export const DEFAULT_PLANS: PlanConfig[] = [
     defaultSessions: 0,
     durationValue: 365,
     durationUnit: 'days',
-    whatsappNote: '365 days of plays from your start date.',
+    whatsappNote: 'Unlimited plays with your Premier membership until your end date.',
   },
 ];
 
 export const DEFAULT_WHATSAPP_TEMPLATE =
-  'Hi {name}, thank you for visiting Slide & Glide today! Here is your {plan} update: {balance_summary}. See you at your next session!';
+  'Hi {name}, thank you for visiting Slide & Glide - Kids Play & Party Area, Nagarbhavi today! Here is your {plan} membership update: {balance_summary}. See you at your next session!';
 
 export const DEFAULT_EXPIRY_WHATSAPP_TEMPLATE =
-  'Hi {name}, your {plan} membership (ID: {id}) ended on {expiry_date}. We would love to have you back—reply here to renew your plan!';
+  'Hi {name}, your {plan} membership (ID: {id}) at Slide & Glide - Kids Play & Party Area, Nagarbhavi ended on {expiry_date}. We would love to have you back—reply here to renew your membership!';
 
 export const DEFAULT_FOLLOWUP_EMAIL = 'tejas09.ravi@gmail.com';
 
@@ -167,6 +172,52 @@ export function normalizePhoneForWhatsApp(phone: unknown): string {
   return `91${local}`;
 }
 
+function isGenericPlanLabel(raw: string): boolean {
+  const lower = raw.trim().toLowerCase();
+  if (!lower) return true;
+  if (/^plan\s*[1-4]$/.test(lower)) return true;
+  if (/^(\d+\s*(month|months|mo|day|days|yr|yrs|year|years)|monthly|quarterly|half[- ]?yearly|yearly|annual)$/.test(lower)) {
+    return true;
+  }
+  return false;
+}
+
+export function resolveDisplayPlanName(
+  rawPlanName: string | undefined,
+  planSlot?: PlanSlot,
+  plans: PlanConfig[] = DEFAULT_PLANS
+): string {
+  const catalog = plans.length > 0 ? plans : DEFAULT_PLANS;
+  const trimmed = (rawPlanName ?? '').trim();
+
+  if (trimmed && !isGenericPlanLabel(trimmed)) {
+    return trimmed;
+  }
+
+  if (trimmed) {
+    const lower = trimmed.toLowerCase();
+    const slotMatch = lower.match(/^plan\s*([1-4])$/);
+    if (slotMatch) {
+      const targetSlot = `Plan ${slotMatch[1]}` as PlanSlot;
+      const found = catalog.find((p) => p.slot === targetSlot) ?? DEFAULT_PLANS.find((p) => p.slot === targetSlot);
+      if (found) return found.name;
+    }
+
+    const inferredSlot = inferPlanSlotFromName(trimmed);
+    const byInferred =
+      catalog.find((p) => p.slot === inferredSlot) ??
+      DEFAULT_PLANS.find((p) => p.slot === inferredSlot);
+    if (byInferred) return byInferred.name;
+  }
+
+  if (planSlot) {
+    const found = catalog.find((p) => p.slot === planSlot) ?? DEFAULT_PLANS.find((p) => p.slot === planSlot);
+    if (found) return found.name;
+  }
+
+  return catalog[0]?.name ?? 'Lite';
+}
+
 export function buildBalanceSummary(member: ActiveMember): string {
   const hoursLeft = getSessionsLeft(member);
   const daysLeft = daysRemaining(member.expiryDate);
@@ -189,20 +240,76 @@ export function buildBalanceSummary(member: ActiveMember): string {
   return `${hoursLeft} hr${hoursLeft === 1 ? '' : 's'} of ${member.sessionsTotal} hrs remaining${dayText}`;
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function normalizeCommunicationText(
+  text: string,
+  displayPlan: string,
+  plans: PlanConfig[] = DEFAULT_PLANS
+): string {
+  const catalog = plans.length > 0 ? plans : DEFAULT_PLANS;
+  let result = text;
+
+  // Map any leftover "Plan 1"-"Plan 4" references to the real membership name
+  result = result.replace(/\bplan\s*([1-4])\b/gi, (_, digit: string) => {
+    const slot = `Plan ${digit}` as PlanSlot;
+    const matched = catalog.find((p) => p.slot === slot) ?? DEFAULT_PLANS.find((p) => p.slot === slot);
+    return matched?.name ?? displayPlan;
+  });
+
+  // Replace "<membershipName> plan" or "your plan" with membership wording
+  if (displayPlan) {
+    const escaped = escapeRegExp(displayPlan);
+    result = result.replace(
+      new RegExp(`\\b${escaped}\\s+plan\\b`, 'gi'),
+      /\bmembership$/i.test(displayPlan) ? displayPlan : `${displayPlan} membership`
+    );
+    result = result.replace(/\bmembership\s+membership\b/gi, 'membership');
+  }
+
+  for (const plan of catalog) {
+    const escaped = escapeRegExp(plan.name);
+    result = result.replace(
+      new RegExp(`\\b${escaped}\\s+plan\\b`, 'gi'),
+      /\bmembership$/i.test(plan.name) ? plan.name : `${plan.name} membership`
+    );
+  }
+
+  result = result
+    .replace(/\bplan update\b/gi, 'membership update')
+    .replace(/\brenew your plan\b/gi, 'renew your membership')
+    .replace(/\byour plan\b/gi, displayPlan ? `your ${displayPlan} membership` : 'your membership')
+    .replace(/\b(\d+)[- ]month\s+/gi, '');
+
+  // Ensure full venue & location name in communication
+  if (/slide\s*&\s*glide/i.test(result)) {
+    result = result.replace(
+      /slide\s*&\s*glide(?:\s*[-–—]\s*kids play\s*&\s*party area(?:,\s*nagarbhavi)?)?/gi,
+      BRAND_COMMUNICATION_NAME
+    );
+  }
+
+  return result;
+}
+
 export function buildWhatsAppMessage(
   member: ActiveMember,
   template: string,
-  planNote?: string
+  planNote?: string,
+  plans: PlanConfig[] = DEFAULT_PLANS
 ): string {
   const hoursLeft = getSessionsLeft(member);
   const daysLeft = daysRemaining(member.expiryDate);
   const daysLeftText = daysLeft === null ? 'N/A' : String(Math.max(0, daysLeft));
   const balanceSummary = buildBalanceSummary(member);
+  const displayPlan = resolveDisplayPlanName(member.planName, member.planSlot, plans);
 
-  const resolved = (template || DEFAULT_WHATSAPP_TEMPLATE)
+  let resolved = (template || DEFAULT_WHATSAPP_TEMPLATE)
     .replaceAll('{id}', member.id)
     .replaceAll('{name}', member.name)
-    .replaceAll('{plan}', member.planName)
+    .replaceAll('{plan}', displayPlan)
     .replaceAll('{hours_left}', String(hoursLeft))
     .replaceAll('{total_hours}', String(member.sessionsTotal))
     .replaceAll('{sessions_left}', String(hoursLeft))
@@ -211,8 +318,17 @@ export function buildWhatsAppMessage(
     .replaceAll('{days_left}', daysLeftText)
     .replaceAll('{balance_summary}', balanceSummary);
 
-  if (planNote?.trim() && !resolved.includes(planNote.trim())) {
-    return `${resolved}\n\n${planNote.trim()}`;
+  resolved = normalizeCommunicationText(resolved, displayPlan, plans);
+
+  if (!resolved.includes(BRAND_COMMUNICATION_NAME)) {
+    resolved = `${resolved}\n\n— ${BRAND_COMMUNICATION_NAME}`;
+  }
+
+  const normalizedNote = planNote?.trim()
+    ? normalizeCommunicationText(planNote.trim(), displayPlan, plans)
+    : '';
+  if (normalizedNote && !resolved.includes(normalizedNote)) {
+    return `${resolved}\n\n${normalizedNote}`;
   }
   return resolved;
 }
@@ -221,14 +337,24 @@ export function buildExpiredFollowUpMessage(
   member: Pick<ExpiredMember, 'id' | 'name' | 'lastPlanName' | 'expiredOn'> & {
     expiryDate?: string;
   },
-  expiryTemplate: string
+  expiryTemplate: string,
+  plans: PlanConfig[] = DEFAULT_PLANS
 ): string {
   const endDate = member.expiryDate || member.expiredOn;
-  return (expiryTemplate || DEFAULT_EXPIRY_WHATSAPP_TEMPLATE)
+  const displayPlan = resolveDisplayPlanName(member.lastPlanName, undefined, plans);
+  let resolved = (expiryTemplate || DEFAULT_EXPIRY_WHATSAPP_TEMPLATE)
     .replaceAll('{id}', member.id)
     .replaceAll('{name}', member.name)
-    .replaceAll('{plan}', member.lastPlanName)
+    .replaceAll('{plan}', displayPlan)
     .replaceAll('{expiry_date}', formatDisplayDate(endDate));
+
+  resolved = normalizeCommunicationText(resolved, displayPlan, plans);
+
+  if (!resolved.includes(BRAND_COMMUNICATION_NAME)) {
+    resolved = `${resolved}\n\n— ${BRAND_COMMUNICATION_NAME}`;
+  }
+
+  return resolved;
 }
 
 export function buildFollowUpEmailLink(
@@ -241,7 +367,8 @@ export function buildFollowUpEmailLink(
     expiredOn: string;
     reason: string;
   }>,
-  expiryTemplate: string
+  expiryTemplate: string,
+  plans: PlanConfig[] = DEFAULT_PLANS
 ): string {
   const subject =
     expiredList.length === 1
@@ -251,7 +378,8 @@ export function buildFollowUpEmailLink(
   const blocks = expiredList.map((m, idx) => {
     const formattedPhone = formatPhoneWithPlus91(m.phone) || 'Missing +91 phone';
     const waDigits = normalizePhoneForWhatsApp(m.phone);
-    const waMsg = buildExpiredFollowUpMessage(m, expiryTemplate);
+    const displayPlan = resolveDisplayPlanName(m.lastPlanName, undefined, plans);
+    const waMsg = buildExpiredFollowUpMessage(m, expiryTemplate, plans);
     const waLink = waDigits
       ? `https://wa.me/${waDigits}?text=${encodeURIComponent(waMsg)}`
       : '';
@@ -259,7 +387,7 @@ export function buildFollowUpEmailLink(
     return [
       `${idx + 1}. ${m.name} (ID: ${m.id})`,
       `   Phone: ${formattedPhone}`,
-      `   Plan: ${m.lastPlanName} | Expired: ${formatDisplayDate(m.expiredOn)} | Reason: ${m.reason}`,
+      `   Membership: ${displayPlan} | Expired: ${formatDisplayDate(m.expiredOn)} | Reason: ${m.reason}`,
       `   WhatsApp Follow-up Message:`,
       `   "${waMsg}"`,
       waLink ? `   Quick WhatsApp Link: ${waLink}` : '',
@@ -275,7 +403,7 @@ export function buildFollowUpEmailLink(
     '',
     ...blocks,
     '',
-    'Sent from Slide & Glide Membership Desk',
+    `Sent from ${BRAND_COMMUNICATION_NAME}`,
   ].join('\n');
 
   return `mailto:${encodeURIComponent(recipientEmail)}?subject=${encodeURIComponent(
@@ -391,9 +519,34 @@ function findMatchingTab(titles: string[], keyword: string, exactPreferred: stri
 
 function inferPlanSlotFromName(planName: string): PlanSlot {
   const lower = planName.toLowerCase();
-  if (lower.includes('standard')) return 'Plan 2';
-  if (lower.includes('plus')) return 'Plan 3';
-  if (lower.includes('premier')) return 'Plan 4';
+  if (
+    lower.includes('standard') ||
+    lower.includes('plan 2') ||
+    lower.includes('3 month') ||
+    lower.includes('3-month') ||
+    lower.includes('quarterly')
+  ) {
+    return 'Plan 2';
+  }
+  if (
+    lower.includes('plus') ||
+    lower.includes('plan 3') ||
+    lower.includes('6 month') ||
+    lower.includes('6-month') ||
+    lower.includes('half')
+  ) {
+    return 'Plan 3';
+  }
+  if (
+    lower.includes('premier') ||
+    lower.includes('plan 4') ||
+    lower.includes('365') ||
+    lower.includes('12 month') ||
+    lower.includes('year') ||
+    lower.includes('annual')
+  ) {
+    return 'Plan 4';
+  }
   return 'Plan 1';
 }
 
@@ -751,6 +904,39 @@ export async function loadWorkbookData(
     });
   }
 
+  let whatsappTemplate = DEFAULT_WHATSAPP_TEMPLATE;
+  let expiryTemplate = DEFAULT_EXPIRY_WHATSAPP_TEMPLATE;
+  let followupEmail = DEFAULT_FOLLOWUP_EMAIL;
+
+  const planRows = valuesByKey.plans;
+  const parsedPlans: PlanConfig[] = DEFAULT_PLANS.map((fallback) => {
+    const match = planRows.find((r) => cleanCell(r[0]) === fallback.slot);
+    if (!match) return fallback;
+    const mode = cleanCell(match[2]) as TrackingMode;
+    const parsedDuration = parseDurationSpec(cleanCell(match[4]), fallback);
+    const rawName = cleanCell(match[1]);
+    return {
+      slot: fallback.slot,
+      name: isGenericPlanLabel(rawName) ? fallback.name : rawName,
+      trackingMode: ['Sessions', 'Duration', 'Both'].includes(mode)
+        ? mode
+        : fallback.trackingMode,
+      defaultSessions: Number(cleanCell(match[3]) || fallback.defaultSessions) || 0,
+      durationValue: parsedDuration.durationValue,
+      durationUnit: parsedDuration.durationUnit,
+      whatsappNote: cleanCell(match[5]),
+    };
+  });
+
+  const templateRow = planRows.find((r) => cleanCell(r[0]) === 'TEMPLATE');
+  if (cleanCell(templateRow?.[1])) whatsappTemplate = cleanCell(templateRow?.[1]);
+
+  const expiryTemplateRow = planRows.find((r) => cleanCell(r[0]) === 'EXPIRY_TEMPLATE');
+  if (cleanCell(expiryTemplateRow?.[1])) expiryTemplate = cleanCell(expiryTemplateRow?.[1]);
+
+  const followupEmailRow = planRows.find((r) => cleanCell(r[0]) === 'FOLLOWUP_EMAIL');
+  if (cleanCell(followupEmailRow?.[1])) followupEmail = cleanCell(followupEmailRow?.[1]);
+
   const activeHeaderIdx = findHeaderRowIndex(valuesByKey.active);
   const activeHeaderRow = activeHeaderIdx >= 0 ? valuesByKey.active[activeHeaderIdx] : undefined;
   const activeStartIdx = activeHeaderIdx >= 0 ? activeHeaderIdx + 1 : 0;
@@ -772,7 +958,7 @@ export async function loadWorkbookData(
         ? slotRaw
         : inferPlanSlotFromName(planNameRaw)) as PlanSlot;
       const trackingMode = inferTrackingMode(slot, cleanCell(row[c.trackingMode]));
-      const fallbackPlan = DEFAULT_PLANS.find((p) => p.slot === slot);
+      const fallbackPlan = parsedPlans.find((p) => p.slot === slot) ?? DEFAULT_PLANS.find((p) => p.slot === slot);
 
       return {
         rowNumber: sliceIdx + activeStartIdx + 1,
@@ -780,7 +966,7 @@ export async function loadWorkbookData(
         name,
         phone: formatPhoneWithPlus91(row[c.phone]),
         planSlot: slot,
-        planName: planNameRaw || fallbackPlan?.name || slot,
+        planName: resolveDisplayPlanName(planNameRaw, slot, parsedPlans),
         trackingMode,
         sessionsUsed: Number(cleanCell(row[c.sessionsUsed]) || 0) || 0,
         sessionsTotal:
@@ -808,12 +994,13 @@ export async function loadWorkbookData(
       const id = cleanCell(row[c.id]);
       const name = cleanCell(row[c.name]);
       if (!id && !name) return null;
+      const rawLastPlan = cleanCell(row[c.lastPlanName]);
       return {
         rowNumber: sliceIdx + expiredStartIdx + 1,
         id: id || `SG-${sliceIdx + 101}`,
         name,
         phone: formatPhoneWithPlus91(row[c.phone]),
-        lastPlanName: cleanCell(row[c.lastPlanName]),
+        lastPlanName: resolveDisplayPlanName(rawLastPlan, inferPlanSlotFromName(rawLastPlan), parsedPlans),
         sessionsCompleted: Number(cleanCell(row[c.sessionsCompleted]) || 0) || 0,
         startDate: normalizeDateISO(row[c.startDate]),
         expiredOn: normalizeDateISO(row[c.expiredOn]),
@@ -823,50 +1010,21 @@ export async function loadWorkbookData(
     })
     .filter((item): item is ExpiredMember => item !== null);
 
-  let whatsappTemplate = DEFAULT_WHATSAPP_TEMPLATE;
-  let expiryTemplate = DEFAULT_EXPIRY_WHATSAPP_TEMPLATE;
-  let followupEmail = DEFAULT_FOLLOWUP_EMAIL;
-
-  const planRows = valuesByKey.plans;
-  const parsedPlans: PlanConfig[] = DEFAULT_PLANS.map((fallback) => {
-    const match = planRows.find((r) => cleanCell(r[0]) === fallback.slot);
-    if (!match) return fallback;
-    const mode = cleanCell(match[2]) as TrackingMode;
-    const parsedDuration = parseDurationSpec(cleanCell(match[4]), fallback);
-    return {
-      slot: fallback.slot,
-      name: cleanCell(match[1]) || fallback.name,
-      trackingMode: ['Sessions', 'Duration', 'Both'].includes(mode)
-        ? mode
-        : fallback.trackingMode,
-      defaultSessions: Number(cleanCell(match[3]) || fallback.defaultSessions) || 0,
-      durationValue: parsedDuration.durationValue,
-      durationUnit: parsedDuration.durationUnit,
-      whatsappNote: cleanCell(match[5]),
-    };
-  });
-
-  const templateRow = planRows.find((r) => cleanCell(r[0]) === 'TEMPLATE');
-  if (cleanCell(templateRow?.[1])) whatsappTemplate = cleanCell(templateRow?.[1]);
-
-  const expiryTemplateRow = planRows.find((r) => cleanCell(r[0]) === 'EXPIRY_TEMPLATE');
-  if (cleanCell(expiryTemplateRow?.[1])) expiryTemplate = cleanCell(expiryTemplateRow?.[1]);
-
-  const followupEmailRow = planRows.find((r) => cleanCell(r[0]) === 'FOLLOWUP_EMAIL');
-  if (cleanCell(followupEmailRow?.[1])) followupEmail = cleanCell(followupEmailRow?.[1]);
-
   const recentLogs: SessionLogEntry[] = valuesByKey.log
     .filter((r) => cleanCell(r[0]) || cleanCell(r[2]))
     .slice(-25)
     .reverse()
-    .map((r) => ({
-      timestamp: cleanCell(r[0]),
-      memberId: cleanCell(r[1]),
-      memberName: cleanCell(r[2]),
-      planName: cleanCell(r[3]),
-      change: cleanCell(r[4]),
-      staffEmail: cleanCell(r[5]) || 'Staff',
-    }));
+    .map((r) => {
+      const rawLogPlan = cleanCell(r[3]);
+      return {
+        timestamp: cleanCell(r[0]),
+        memberId: cleanCell(r[1]),
+        memberName: cleanCell(r[2]),
+        planName: rawLogPlan ? resolveDisplayPlanName(rawLogPlan, undefined, parsedPlans) : '',
+        change: cleanCell(r[4]),
+        staffEmail: cleanCell(r[5]) || 'Staff',
+      };
+    });
 
   return {
     meta: {

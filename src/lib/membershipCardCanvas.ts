@@ -1,4 +1,4 @@
-import { ActiveMember } from '../types/membership';
+import { ActiveMember, PlanConfig } from '../types/membership';
 import {
   daysRemaining,
   formatDisplayDate,
@@ -6,6 +6,7 @@ import {
   getMemberHealthStatus,
   getSessionsLeft,
 } from './dateUtils';
+import { resolveDisplayPlanName } from './sheets';
 
 const LOGO_ASSET_PATH = '/assets/aistudio/Raw_logo_1771e965.png';
 
@@ -57,7 +58,10 @@ async function loadLogoImage(): Promise<HTMLImageElement | null> {
   }
 }
 
-export async function renderMembershipCardBlob(member: ActiveMember): Promise<Blob> {
+export async function renderMembershipCardBlob(
+  member: ActiveMember,
+  plans?: PlanConfig[]
+): Promise<Blob> {
   const width = 1080;
   const height = 640;
   const canvas = document.createElement('canvas');
@@ -74,6 +78,8 @@ export async function renderMembershipCardBlob(member: ActiveMember): Promise<Bl
   const hoursLeft = getSessionsLeft(member);
   const daysLeft = daysRemaining(member.expiryDate);
   const safePhone = formatPhoneWithPlus91(member.phone);
+  const displayPlan = resolveDisplayPlanName(member.planName, member.planSlot, plans);
+  const planLine = /\bmembership$/i.test(displayPlan) ? displayPlan : `${displayPlan} Membership`;
 
   // Outer soft ivory-lavender background matching logo backdrop
   ctx.fillStyle = '#FFF7FB';
@@ -138,8 +144,8 @@ export async function renderMembershipCardBlob(member: ActiveMember): Promise<Bl
   ctx.fillText('Slide & Glide', titleStartX, 106);
 
   ctx.fillStyle = 'rgba(255,255,255,0.92)';
-  ctx.font = '500 20px "DM Sans", system-ui, sans-serif';
-  ctx.fillText('Jump, Play & Celebrate!  ·  Membership Card', titleStartX, 144);
+  ctx.font = '500 18px "DM Sans", system-ui, sans-serif';
+  ctx.fillText('Kids Play & Party Area, Nagarbhavi', titleStartX, 144);
 
   // Top right Member ID & status
   ctx.textAlign = 'right';
@@ -165,11 +171,7 @@ export async function renderMembershipCardBlob(member: ActiveMember): Promise<Bl
 
   ctx.fillStyle = '#554D6B';
   ctx.font = '500 24px "DM Sans", system-ui, sans-serif';
-  ctx.fillText(
-    safePhone ? `${member.planName} Plan  ·  ${safePhone}` : `${member.planName} Plan`,
-    76,
-    298
-  );
+  ctx.fillText(safePhone ? `${planLine}  ·  ${safePhone}` : planLine, 76, 298);
 
   // Divider line
   ctx.strokeStyle = '#E6DFEF';

@@ -120,7 +120,8 @@ export function PlansSettingsView({
   const livePreview = buildWhatsAppMessage(
     sampleMember,
     draftTemplate,
-    samplePlan.whatsappNote
+    samplePlan.whatsappNote,
+    draftPlans
   );
 
   const liveExpiryPreview = buildExpiredFollowUpMessage(
@@ -131,7 +132,8 @@ export function PlansSettingsView({
       expiredOn: sampleMember.expiryDate || sampleStart,
       expiryDate: sampleMember.expiryDate || sampleStart,
     },
-    draftExpiryTemplate
+    draftExpiryTemplate,
+    draftPlans
   );
 
   return (

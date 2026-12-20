@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
-import { Mail, Pencil, RefreshCw, Search } from 'lucide-react';
+import { Mail, Pencil, RefreshCw, Search, X } from 'lucide-react';
 import { ExpiredMember } from '../types/membership';
-import { formatDisplayDate, formatPhoneWithPlus91 } from '../lib/dateUtils';
+import { formatDisplayDate, formatPhoneWithPlus91, matchesMemberSearch } from '../lib/dateUtils';
 
 interface ExpiredMembersTableProps {
   members: ExpiredMember[];
@@ -21,17 +21,14 @@ export function ExpiredMembersTable({
   const [searchQuery, setSearchQuery] = useState('');
 
   const filteredMembers = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return members;
-    return members.filter((m) => {
-      const formattedPhone = formatPhoneWithPlus91(m.phone).toLowerCase();
-      return (
-        m.name.toLowerCase().includes(q) ||
-        formattedPhone.includes(q) ||
-        m.lastPlanName.toLowerCase().includes(q) ||
-        m.id.toLowerCase().includes(q)
-      );
-    });
+    return members.filter((m) =>
+      matchesMemberSearch(searchQuery, {
+        name: m.name,
+        id: m.id,
+        phone: m.phone,
+        planName: m.lastPlanName,
+      })
+    );
   }, [members, searchQuery]);
 
   return (
@@ -43,10 +40,20 @@ export function ExpiredMembersTable({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search expired members..."
-            aria-label="Search expired members"
-            className="min-h-10 w-full rounded-lg border border-[#E6DFEF] bg-[#FCFAFD] pl-9 pr-3 text-sm text-[#1F1A38] placeholder:text-[#736A8A] focus:border-[#DB2777] focus:bg-white focus:outline-none"
+            placeholder="Search by name, phone number, or ID..."
+            aria-label="Search expired members by name, phone number, or ID"
+            className="min-h-10 w-full rounded-lg border border-[#E6DFEF] bg-[#FCFAFD] pl-9 pr-9 text-sm text-[#1F1A38] placeholder:text-[#736A8A] focus:border-[#DB2777] focus:bg-white focus:outline-none"
           />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#736A8A] hover:bg-[#F5F1FA] hover:text-[#1F1A38]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
         <p className="text-xs text-[#736A8A] tabular-nums">
           {filteredMembers.length} expired record{filteredMembers.length === 1 ? '' : 's'}

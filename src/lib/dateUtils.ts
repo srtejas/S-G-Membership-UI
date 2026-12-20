@@ -211,3 +211,55 @@ export function formatPhoneWithPlus91(phone: unknown): string {
   }
   return `+91 ${local}`;
 }
+
+/**
+ * Matches a member search query against name, ID, membership name, and phone number.
+ * Supports formatted phone queries ("+91 98765 43210") as well as digits-only queries
+ * ("9876543210", "09876543210", "919876543210", or last digits like "43210").
+ */
+export function matchesMemberSearch(
+  query: string,
+  fields: {
+    name?: string;
+    id?: string;
+    phone?: string;
+    planName?: string;
+  }
+): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+
+  const formattedPhone = formatPhoneWithPlus91(fields.phone).toLowerCase();
+  if (
+    (fields.name ?? '').toLowerCase().includes(q) ||
+    (fields.id ?? '').toLowerCase().includes(q) ||
+    (fields.planName ?? '').toLowerCase().includes(q) ||
+    formattedPhone.includes(q)
+  ) {
+    return true;
+  }
+
+  const queryDigits = q.replace(/[^0-9]/g, '');
+  if (queryDigits.length >= 2) {
+    const localDigits = extractIndianLocalDigits(fields.phone);
+    const fullDigits = localDigits ? `91${localDigits}` : '';
+    const rawDigits = sanitizePhoneRaw(fields.phone).replace(/[^0-9]/g, '');
+    if (
+      (localDigits && localDigits.includes(queryDigits)) ||
+      (fullDigits && fullDigits.includes(queryDigits)) ||
+      (rawDigits && rawDigits.includes(queryDigits))
+    ) {
+      return true;
+    }
+    const normalizedQueryDigits = extractIndianLocalDigits(queryDigits);
+    if (
+      normalizedQueryDigits.length >= 4 &&
+      localDigits &&
+      localDigits.includes(normalizedQueryDigits)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}

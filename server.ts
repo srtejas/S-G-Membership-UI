@@ -90,7 +90,7 @@ const DEFAULT_PLANS: PlanConfig[] = [
     defaultSessions: 0,
     durationValue: 1,
     durationUnit: 'months',
-    whatsappNote: 'Unlimited sessions until your 1-month Lite plan end date.',
+    whatsappNote: 'Unlimited sessions with your Lite membership until your end date.',
   },
   {
     slot: 'Plan 2',
@@ -99,7 +99,8 @@ const DEFAULT_PLANS: PlanConfig[] = [
     defaultSessions: 10,
     durationValue: 3,
     durationUnit: 'months',
-    whatsappNote: 'Ends after 10 sessions or on your 3-month end date, whichever comes first.',
+    whatsappNote:
+      'Standard membership ends after 10 sessions or on your end date, whichever comes first.',
   },
   {
     slot: 'Plan 3',
@@ -108,7 +109,8 @@ const DEFAULT_PLANS: PlanConfig[] = [
     defaultSessions: 20,
     durationValue: 6,
     durationUnit: 'months',
-    whatsappNote: 'Ends after 20 sessions or on your 6-month end date, whichever comes first.',
+    whatsappNote:
+      'Plus membership ends after 20 sessions or on your end date, whichever comes first.',
   },
   {
     slot: 'Plan 4',
@@ -117,14 +119,14 @@ const DEFAULT_PLANS: PlanConfig[] = [
     defaultSessions: 0,
     durationValue: 365,
     durationUnit: 'days',
-    whatsappNote: '365 days of plays from your start date.',
+    whatsappNote: 'Unlimited plays with your Premier membership until your end date.',
   },
 ];
 
 const DEFAULT_WHATSAPP_TEMPLATE =
-  'Hi {name}, thank you for visiting Slide & Glide today! Here is your {plan} update: {balance_summary}. See you at your next session!';
+  'Hi {name}, thank you for visiting Slide & Glide - Kids Play & Party Area, Nagarbhavi today! Here is your {plan} membership update: {balance_summary}. See you at your next session!';
 const DEFAULT_EXPIRY_WHATSAPP_TEMPLATE =
-  'Hi {name}, your {plan} membership (ID: {id}) ended on {expiry_date}. We would love to have you back—reply here to renew your plan!';
+  'Hi {name}, your {plan} membership (ID: {id}) at Slide & Glide - Kids Play & Party Area, Nagarbhavi ended on {expiry_date}. We would love to have you back—reply here to renew your membership!';
 const DEFAULT_FOLLOWUP_EMAIL = 'tejas09.ravi@gmail.com';
 
 const ACTIVE_HEADERS = [

@@ -1153,6 +1153,7 @@ export default function App() {
       {/* Expired Member Follow-Up Reminder Modal */}
       <FollowUpReminderModal
         members={followupState?.members ?? null}
+        plans={plans}
         recipientEmail={followupEmail}
         expiryTemplate={expiryTemplate}
         justMoved={followupState?.justMoved}

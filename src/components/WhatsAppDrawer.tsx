@@ -14,6 +14,7 @@ import { ActiveMember, PlanConfig } from '../types/membership';
 import {
   buildWhatsAppMessage,
   normalizePhoneForWhatsApp,
+  resolveDisplayPlanName,
 } from '../lib/sheets';
 import {
   daysRemaining,
@@ -54,6 +55,9 @@ export function WhatsAppDrawer({
   const [cardPreviewUrl, setCardPreviewUrl] = useState<string | null>(null);
 
   const matchedPlan = member ? plans.find((p) => p.slot === member.planSlot) : undefined;
+  const displayPlanName = member
+    ? resolveDisplayPlanName(member.planName, member.planSlot, plans)
+    : '';
 
   useEffect(() => {
     if (!member) {
@@ -61,7 +65,7 @@ export function WhatsAppDrawer({
       setCardPreviewUrl(null);
       return;
     }
-    setMessageText(buildWhatsAppMessage(member, template, matchedPlan?.whatsappNote));
+    setMessageText(buildWhatsAppMessage(member, template, matchedPlan?.whatsappNote, plans));
     setCopiedText(false);
     setCopiedImage(false);
     setCopyWarning(null);
@@ -72,7 +76,7 @@ export function WhatsAppDrawer({
     setCardBlob(null);
     setCardPreviewUrl(null);
 
-    void renderMembershipCardBlob(member)
+    void renderMembershipCardBlob(member, plans)
       .then((blob) => {
         if (cancelled) return;
         generatedUrl = URL.createObjectURL(blob);
@@ -89,7 +93,7 @@ export function WhatsAppDrawer({
         URL.revokeObjectURL(generatedUrl);
       }
     };
-  }, [member, template, matchedPlan?.whatsappNote]);
+  }, [member, plans, template, matchedPlan?.whatsappNote]);
 
   if (!member) return null;
 
@@ -114,7 +118,7 @@ export function WhatsAppDrawer({
   }
 
   const handleReset = () => {
-    setMessageText(buildWhatsAppMessage(member, template, matchedPlan?.whatsappNote));
+    setMessageText(buildWhatsAppMessage(member, template, matchedPlan?.whatsappNote, plans));
   };
 
   const handleCopyText = async () => {
@@ -143,7 +147,7 @@ export function WhatsAppDrawer({
     setImageFeedback(null);
     setCopyWarning(null);
     try {
-      const blob = cardBlob ?? (await renderMembershipCardBlob(member));
+      const blob = cardBlob ?? (await renderMembershipCardBlob(member, plans));
       triggerBlobDownload(blob);
       setImageFeedback('Downloaded membership card PNG with logo.');
     } catch {
@@ -158,7 +162,7 @@ export function WhatsAppDrawer({
     setCopyWarning(null);
 
     if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
-      const blob = cardBlob ?? (await renderMembershipCardBlob(member).catch(() => null));
+      const blob = cardBlob ?? (await renderMembershipCardBlob(member, plans).catch(() => null));
       if (blob) triggerBlobDownload(blob);
       setCopyWarning(
         'Direct image copy is not supported in this browser — card PNG downloaded instead (or right-click the card above to copy).'
@@ -170,7 +174,7 @@ export function WhatsAppDrawer({
       // Pass pre-rendered Blob or Promise<Blob> synchronously inside the click event
       // so the browser preserves transient user activation.
       const itemData: Record<string, Blob | Promise<Blob>> = {
-        'image/png': cardBlob ?? renderMembershipCardBlob(member),
+        'image/png': cardBlob ?? renderMembershipCardBlob(member, plans),
       };
       await navigator.clipboard.write([new ClipboardItem(itemData)]);
       setCopiedImage(true);
@@ -179,13 +183,13 @@ export function WhatsAppDrawer({
     } catch {
       try {
         // Retry once with an already-resolved Blob if the browser rejected Promise<Blob> in ClipboardItem
-        const resolvedBlob = cardBlob ?? (await renderMembershipCardBlob(member));
+        const resolvedBlob = cardBlob ?? (await renderMembershipCardBlob(member, plans));
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': resolvedBlob })]);
         setCopiedImage(true);
         setImageFeedback('Card image copied—paste directly into WhatsApp.');
         setTimeout(() => setCopiedImage(false), 2500);
       } catch {
-        const fallbackBlob = cardBlob ?? (await renderMembershipCardBlob(member).catch(() => null));
+        const fallbackBlob = cardBlob ?? (await renderMembershipCardBlob(member, plans).catch(() => null));
         if (fallbackBlob) triggerBlobDownload(fallbackBlob);
         setCopyWarning(
           'Clipboard image write was blocked in this window — card PNG downloaded instead. You can also right-click the card above and choose "Copy image".'
@@ -254,7 +258,9 @@ export function WhatsAppDrawer({
                   )}
                   <div className="min-w-0">
                     <p className="font-display text-sm font-bold tracking-tight">Slide &amp; Glide</p>
-                    <p className="truncate text-[11px] text-white/90">Jump, Play &amp; Celebrate!</p>
+                    <p className="truncate text-[11px] text-white/90">
+                      Kids Play &amp; Party Area, Nagarbhavi
+                    </p>
                   </div>
                 </div>
                 <div className="text-right shrink-0">
@@ -273,7 +279,10 @@ export function WhatsAppDrawer({
                 <div>
                   <p className="font-display text-lg font-semibold text-[#1E1B7A]">{member.name}</p>
                   <p className="mt-0.5 text-xs text-[#554D6B]">
-                    {member.planName} Plan ·{' '}
+                    {/\bmembership$/i.test(displayPlanName)
+                      ? displayPlanName
+                      : `${displayPlanName} Membership`}{' '}
+                    ·{' '}
                     <span
                       className={`font-mono tabular-nums ${
                         formattedPhone ? '' : 'font-sans text-[#B45309]'

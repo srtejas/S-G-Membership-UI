@@ -8,6 +8,7 @@ import {
   Pencil,
   Plus,
   Search,
+  X,
 } from 'lucide-react';
 import { ActiveMember, PlanConfig, PlanSlot } from '../types/membership';
 import {
@@ -16,6 +17,7 @@ import {
   formatPhoneWithPlus91,
   getMemberHealthStatus,
   getSessionsLeft,
+  matchesMemberSearch,
 } from '../lib/dateUtils';
 
 interface ActiveMembersTableProps {
@@ -56,21 +58,18 @@ export function ActiveMembersTable({
   );
 
   const filteredMembers = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
     return members.filter((member) => {
       if (selectedPlan !== 'ALL' && member.planSlot !== selectedPlan) return false;
       if (attentionOnly) {
         const health = getMemberHealthStatus(member);
         if (health === 'Active') return false;
       }
-      if (!q) return true;
-      const formattedPhone = formatPhoneWithPlus91(member.phone).toLowerCase();
-      return (
-        member.name.toLowerCase().includes(q) ||
-        formattedPhone.includes(q) ||
-        member.id.toLowerCase().includes(q) ||
-        member.planName.toLowerCase().includes(q)
-      );
+      return matchesMemberSearch(searchQuery, {
+        name: member.name,
+        id: member.id,
+        phone: member.phone,
+        planName: member.planName,
+      });
     });
   }, [members, searchQuery, selectedPlan, attentionOnly]);
 
@@ -136,10 +135,20 @@ export function ActiveMembersTable({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search member name, +91 phone, or ID..."
-            aria-label="Search active members"
-            className="min-h-10 w-full rounded-lg border border-[#E6DFEF] bg-[#FCFAFD] pl-9 pr-3 text-sm text-[#1F1A38] placeholder:text-[#736A8A] focus:border-[#DB2777] focus:bg-white focus:outline-none"
+            placeholder="Search by name, phone number, or ID..."
+            aria-label="Search active members by name, phone number, or ID"
+            className="min-h-10 w-full rounded-lg border border-[#E6DFEF] bg-[#FCFAFD] pl-9 pr-9 text-sm text-[#1F1A38] placeholder:text-[#736A8A] focus:border-[#DB2777] focus:bg-white focus:outline-none"
           />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#736A8A] hover:bg-[#F5F1FA] hover:text-[#1F1A38]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
