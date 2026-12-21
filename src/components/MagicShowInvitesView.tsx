@@ -24,28 +24,28 @@ import {
   formatPhoneWithPlus91,
   matchesMemberSearch,
 } from '../lib/dateUtils';
-import { BRAND_COMMUNICATION_NAME } from '../lib/sheets';
 import { UPLOADED_PHOTO_CONTACTS_RAW } from '../data/photoContacts';
 
-export const MAGIC_SHOW_POSTER_PATH = '/assets/aistudio/IMG-20261220-WA0007_28d83d67.jpg';
+export const MAGIC_SHOW_POSTER_PATH = '/Magic-show-invitation.jpg';
 
 const SENT_STORAGE_KEY = 'sg_magic_show_sent_v1';
-const TEMPLATE_STORAGE_KEY = 'sg_magic_show_template_v1';
+const TEMPLATE_STORAGE_KEY = 'sg_magic_show_template_v3';
 const INCLUDE_LINK_STORAGE_KEY = 'sg_magic_show_include_link_v1';
 
 const DEFAULT_MAGIC_SHOW_TEMPLATE = [
-  'Hi {name},',
+  'Greetings from Slide & Glide - Kids Play & Party Area,',
   '',
-  `You are invited to our Christmas Special — Live Magic Show at ${BRAND_COMMUNICATION_NAME}!`,
-  '',
-  'Event: 45 Mins Magic Show + 45 Mins Soft Play',
-  'Date: 25th Dec',
-  'Time: 4:30 PM – 6:00 PM',
-  'Entry: ₹350 per Kid',
-  '',
-  'To reserve spots, call or WhatsApp: 9739780837 / 9945958367',
-  '',
-  '— Slide & Glide, Nagarbhavi',
+  '🎄✨ CHRISTMAS SPECIAL: MAGIC & PLAY AT SLIDE & GLIDE! 🎅🪄',
+  'Make this Christmas Day unforgettable for your little ones! Join us for 90 minutes of festive excitement combining a Live Magic Show and Soft Play fun! 🎁🎈',
+  '🌟 Event Highlights (1.5 Hours of Fun):',
+  '🎩 45 Mins of Live Magic Show – Amazing tricks, laughter & holiday cheer!',
+  '🛝 45 Mins of Soft Play Fun – Full access to slides, ball pool & play zones!',
+  '📅 Date: 25th December (Christmas Day)',
+  '⏰ Time: 4:30 PM – 6:00 PM',
+  '📍 Venue: Slide & Glide Kids Soft Play Area (3rd Floor, S N Arcade, Above Bakasura Bandi, Annapoorneshwari Nagar, Nagarabhavi)',
+  '🎟️ Limited slots available to keep play safe and comfortable—book early!',
+  '📞 Call / WhatsApp to Reserve: 9739780837 | 9945958367',
+  'Jump, Play & Celebrate the Magic of Christmas with us! 🥳✨',
 ].join('\n');
 
 type SentFilter = 'all' | 'pending' | 'sent';
@@ -70,7 +70,7 @@ async function fetchPosterAssets(): Promise<{ jpegFile: File; pngBlob: Blob } | 
     const res = await fetch(MAGIC_SHOW_POSTER_PATH);
     if (!res.ok) return null;
     const rawBlob = await res.blob();
-    const jpegFile = new File([rawBlob], 'slide-and-glide-magic-show-invite.jpg', {
+    const jpegFile = new File([rawBlob], 'Magic show invitation.jpg', {
       type: rawBlob.type || 'image/jpeg',
     });
 
@@ -251,9 +251,8 @@ export function MagicShowInvitesView({
     });
   }, [recipients, sentFilter, sentMap, searchQuery]);
 
-  const buildMessageForName = (name: string) => {
-    const cleanName = name.trim() || 'Parent';
-    let body = (messageTemplate || DEFAULT_MAGIC_SHOW_TEMPLATE).replaceAll('{name}', cleanName);
+  const buildMessage = () => {
+    let body = messageTemplate || DEFAULT_MAGIC_SHOW_TEMPLATE;
     if (includePosterLink && !body.includes(posterAbsoluteUrl)) {
       body = `${body}\n\nInvite image: ${posterAbsoluteUrl}`;
     }
@@ -261,7 +260,7 @@ export function MagicShowInvitesView({
   };
 
   const buildWhatsAppUrl = (recipient: RecipientRecord) => {
-    const text = buildMessageForName(recipient.name);
+    const text = buildMessage();
     return `https://wa.me/91${recipient.digits}?text=${encodeURIComponent(text)}`;
   };
 
@@ -296,11 +295,11 @@ export function MagicShowInvitesView({
       .catch(() => onShowToast('Unable to copy link in this browser'));
   };
 
-  const handleCopyMessageSample = (name: string) => {
-    const msg = buildMessageForName(name);
+  const handleCopyMessageSample = () => {
+    const msg = buildMessage();
     void navigator.clipboard
       ?.writeText(msg)
-      .then(() => onShowToast(`Copied WhatsApp invite message for ${name}`))
+      .then(() => onShowToast('Copied WhatsApp invite message'))
       .catch(() => onShowToast('Unable to copy message'));
   };
 
@@ -328,7 +327,7 @@ export function MagicShowInvitesView({
 
   const handleNativeShare = async (recipient: RecipientRecord) => {
     const file = cachedJpegFileRef.current;
-    const text = buildMessageForName(recipient.name);
+    const text = buildMessage();
     if (!file || !canShareFiles) {
       onShowToast('Direct image sharing is not supported on this browser — use WhatsApp button');
       return;
@@ -356,8 +355,6 @@ export function MagicShowInvitesView({
     () => recipients.find((r) => !sentMap[r.digits]) ?? null,
     [recipients, sentMap]
   );
-
-  const previewName = filteredRecipients[0]?.name || recipients[0]?.name || 'Parent';
 
   return (
     <div className="space-y-6">
@@ -434,7 +431,7 @@ export function MagicShowInvitesView({
 
             <a
               href={MAGIC_SHOW_POSTER_PATH}
-              download="Slide-and-Glide-Magic-Show-Invite.jpg"
+              download="Magic show invitation.jpg"
               className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-[#E6DFEF] bg-white px-3 py-1.5 text-xs font-medium text-[#1F1A38] transition-colors hover:bg-[#FCFAFD]"
             >
               <Download className="h-3.5 w-3.5 text-[#554D6B]" />
@@ -470,9 +467,9 @@ export function MagicShowInvitesView({
               </button>
             </div>
             <p className="mt-1 text-xs text-[#554D6B]">
-              Use <code className="rounded bg-[#F6F2FA] px-1 py-0.5 font-mono text-[#6D28D9]">{'{name}'}</code> to
-              automatically personalize every invite. Event details match your uploaded poster (25th
-              Dec · 4:30 PM – 6:00 PM · ₹350 per Kid).
+              Uses the <strong>Greetings from Slide &amp; Glide - Kids Play &amp; Party Area</strong>{' '}
+              greeting with no customer names. The invite poster link stays attached below
+              automatically.
             </p>
 
             <label htmlFor="magic-show-template" className="mt-3 block text-xs font-medium text-[#554D6B]">
@@ -480,7 +477,7 @@ export function MagicShowInvitesView({
             </label>
             <textarea
               id="magic-show-template"
-              rows={8}
+              rows={12}
               value={messageTemplate}
               onChange={(e) => setMessageTemplate(e.target.value)}
               className="mt-1 w-full rounded-lg border border-[#E6DFEF] bg-[#FCFAFD] px-3 py-2.5 text-xs leading-relaxed text-[#1F1A38] focus:border-[#8B5CF6] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#8B5CF6]/20"
@@ -504,7 +501,7 @@ export function MagicShowInvitesView({
               WhatsApp links (<code className="font-mono">wa.me</code>) only pre-fill text—so each{' '}
               <strong>WhatsApp</strong> click below automatically{' '}
               <strong>copies the invite image to your clipboard</strong> and opens the chat with the
-              personalized message ready. Just press <strong>Ctrl+V</strong> (or{' '}
+              message ready. Just press <strong>Ctrl+V</strong> (or{' '}
               <strong>⌘+V</strong>) inside WhatsApp to attach the poster and send.
               {canShareFiles && (
                 <>
@@ -520,18 +517,18 @@ export function MagicShowInvitesView({
           <div className="rounded-lg border border-[#E6DFEF] bg-[#FCFAFD] p-3.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-medium uppercase tracking-wide text-[#736A8A]">
-                Preview for {previewName}
+                Message Preview
               </span>
               <button
                 type="button"
-                onClick={() => handleCopyMessageSample(previewName)}
+                onClick={handleCopyMessageSample}
                 className="text-[11px] font-medium text-[#6D28D9] hover:underline"
               >
                 Copy Message
               </button>
             </div>
             <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-[#1F1A38]">
-              {buildMessageForName(previewName)}
+              {buildMessage()}
             </p>
           </div>
         </div>

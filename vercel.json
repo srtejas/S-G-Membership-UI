@@ -24,7 +24,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!assets/|api/).*)",
+      "source": "/((?!assets/|api/|Magic-show-invitation\\.jpg$).*)",
       "destination": "/index.html"
     }
   ]
