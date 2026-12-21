@@ -1430,6 +1430,18 @@ export async function loadWorkbookData(
   const followupEmailRow = planRows.find((r) => cleanCell(r[0]) === 'FOLLOWUP_EMAIL');
   if (cleanCell(followupEmailRow?.[1])) followupEmail = cleanCell(followupEmailRow?.[1]);
 
+  const magicShowSentRow = planRows.find((r) => cleanCell(r[0]) === 'MAGIC_SHOW_SENT');
+  const magicShowSentDigits: string[] | null = magicShowSentRow
+    ? Array.from(
+        new Set(
+          cleanCell(magicShowSentRow[1])
+            .split(',')
+            .map((s) => extractIndianLocalDigits(s))
+            .filter((d) => d.length === 10)
+        )
+      )
+    : null;
+
   const activeHeaderIdx = findHeaderRowIndex(valuesByKey.active);
   const activeHeaderRow = activeHeaderIdx >= 0 ? valuesByKey.active[activeHeaderIdx] : undefined;
   const activeStartIdx = activeHeaderIdx >= 0 ? activeHeaderIdx + 1 : 0;
@@ -1646,6 +1658,7 @@ export async function loadWorkbookData(
     whatsappTemplate,
     expiryTemplate,
     followupEmail,
+    magicShowSentDigits,
     recentLogs,
   };
 }
@@ -2608,3 +2621,40 @@ export async function syncCustomersToSheet(
   };
 }
 
+export async function saveMagicShowSentStatus(
+  token: string,
+  meta: WorkbookMeta,
+  sentDigits: string[]
+): Promise<string[]> {
+  const plansTab = requireTab(meta.tabs.plansTitle, 'Plans');
+  const safeId = encodeURIComponent(meta.spreadsheetId);
+  const uniqueDigits = Array.from(
+    new Set(sentDigits.map((d) => extractIndianLocalDigits(d)).filter((d) => d.length === 10))
+  );
+
+  // Locate an existing MAGIC_SHOW_SENT row in Plans!A2:A so we never overwrite A2:F8
+  const colARange = encodeURIComponent(`${quoteSheetTitle(plansTab)}!A2:A`);
+  const existing = await sheetsFetch<{ values?: unknown[][] }>(
+    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${colARange}`,
+    token
+  );
+  const rows = existing.values ?? [];
+  const existingIdx = rows.findIndex((r) => cleanCell(r?.[0]) === 'MAGIC_SHOW_SENT');
+  const targetRow = existingIdx >= 0 ? existingIdx + 2 : Math.max(9, rows.length + 2);
+
+  const writeRange = encodeURIComponent(
+    `${quoteSheetTitle(plansTab)}!A${targetRow}:B${targetRow}`
+  );
+  await sheetsFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${writeRange}?valueInputOption=RAW`,
+    token,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        values: [['MAGIC_SHOW_SENT', uniqueDigits.join(',')]],
+      }),
+    }
+  );
+
+  return uniqueDigits;
+}

@@ -56,6 +56,7 @@ import {
   logMemberSession,
   moveMembersToExpired,
   renewExpiredMember,
+  saveMagicShowSentStatus,
   savePlansAndTemplate,
   SheetsAuthError,
   syncCustomersToSheet,
@@ -107,7 +108,6 @@ type ActiveView =
 const ACTIVE_SHEET_STORAGE_KEY = 'sg_active_spreadsheet_id';
 const AUTO_EXPIRE_STORAGE_KEY = 'sg_auto_expire_on_sync';
 const LOGO_SRC = '/assets/aistudio/Raw_logo_1771e965.png';
-const SHEET_OWNER_EMAIL = 'tejas09.ravi@gmail.com';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -130,6 +130,7 @@ export default function App() {
   const [whatsappTemplate, setWhatsappTemplate] = useState(DEFAULT_WHATSAPP_TEMPLATE);
   const [expiryTemplate, setExpiryTemplate] = useState(DEFAULT_EXPIRY_WHATSAPP_TEMPLATE);
   const [followupEmail, setFollowupEmail] = useState(DEFAULT_FOLLOWUP_EMAIL);
+  const [magicShowSentDigits, setMagicShowSentDigits] = useState<string[] | null>(null);
   const [recentLogs, setRecentLogs] = useState<SessionLogEntry[]>([]);
 
   const [currentView, setCurrentView] = useState<ActiveView>('dashboard');
@@ -268,6 +269,7 @@ export default function App() {
         setWhatsappTemplate(data.whatsappTemplate);
         setExpiryTemplate(data.expiryTemplate);
         setFollowupEmail(data.followupEmail);
+        setMagicShowSentDigits(data.magicShowSentDigits);
         setRecentLogs(data.recentLogs);
         cacheActiveDigitalCards(data.activeMembers, data.plans);
         setShowWorkbookPicker(false);
@@ -345,6 +347,7 @@ export default function App() {
     setExpiredMembers([]);
     setBirthdayEnquiries([]);
     setCustomerContacts([]);
+    setMagicShowSentDigits(null);
     setRecentLogs([]);
     setSyncError(null);
   };
@@ -358,6 +361,32 @@ export default function App() {
     }
     return token;
   }, []);
+
+  const handleSaveMagicShowSent = useCallback(
+    async (sentDigits: string[]) => {
+      const token = requireToken();
+      if (!token || !workbookMeta) return;
+      try {
+        const saved = await runWithToken(token, (freshToken) =>
+          saveMagicShowSentStatus(freshToken, workbookMeta, sentDigits)
+        );
+        setMagicShowSentDigits(saved);
+        showToast(
+          `Saved ${saved.length} sent invite${saved.length === 1 ? '' : 's'} to Google Sheet`
+        );
+      } catch (err) {
+        if (!handleAuthFailure(err)) {
+          showToast(
+            err instanceof Error
+              ? err.message
+              : 'Could not save Magic Show progress to Google Sheet.'
+          );
+        }
+        throw err;
+      }
+    },
+    [handleAuthFailure, requireToken, runWithToken, showToast, workbookMeta]
+  );
 
   const ensureTokenAsync = useCallback(async (): Promise<string | null> => {
     const current = getAccessToken();
@@ -1048,14 +1077,6 @@ export default function App() {
             post-session cards on WhatsApp.
           </p>
 
-          <div className="mt-4 rounded-lg border border-[#8B5CF6]/25 bg-[#F6F2FA] px-3.5 py-2.5 text-xs text-[#1F1A38]">
-            <p className="font-medium text-[#1E1B7A]">Sheet owner account</p>
-            <p className="mt-0.5 text-[#554D6B]">
-              Sign in with <span className="font-mono font-semibold text-[#DB2777]">{SHEET_OWNER_EMAIL}</span>{' '}
-              (or an account shared as Editor on this sheet).
-            </p>
-          </div>
-
           {user?.email && (
             <div className="mt-3 text-center text-xs text-[#736A8A]">
               <p>Signed in as {user.email} — click below to connect to Google Sheets.</p>
@@ -1082,11 +1103,6 @@ export default function App() {
               disabled={isLoggingIn}
               label={isLoggingIn ? 'Connecting to Google...' : 'Sign in with Google'}
             />
-          </div>
-
-          <div className="mt-5 border-t border-[#E6DFEF] pt-4 text-center text-xs leading-relaxed text-[#736A8A]">
-            Connects directly to sheet{' '}
-            <span className="font-mono text-[#554D6B]">{DEFAULT_SPREADSHEET_ID}</span>
           </div>
         </main>
 
@@ -1731,6 +1747,8 @@ export default function App() {
                   activeMembers={activeMembers}
                   expiredMembers={expiredMembers}
                   birthdayEnquiries={birthdayEnquiries}
+                  sheetSentDigits={magicShowSentDigits}
+                  onSaveSentToSheet={handleSaveMagicShowSent}
                   onShowToast={showToast}
                 />
               )}

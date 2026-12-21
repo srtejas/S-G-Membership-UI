@@ -8,6 +8,7 @@ import {
   Link2,
   MessageCircle,
   RotateCcw,
+  Save,
   Search,
   Share2,
   Sparkles,
@@ -28,9 +29,61 @@ import { UPLOADED_PHOTO_CONTACTS_RAW } from '../data/photoContacts';
 
 export const MAGIC_SHOW_POSTER_PATH = '/Magic-show-invitation.jpg';
 
-const SENT_STORAGE_KEY = 'sg_magic_show_sent_v1';
+const SENT_STORAGE_KEY = 'sg_magic_show_sent_v2';
 const TEMPLATE_STORAGE_KEY = 'sg_magic_show_template_v3';
 const INCLUDE_LINK_STORAGE_KEY = 'sg_magic_show_include_link_v1';
+
+/**
+ * Exact 40 unique 10-digit Indian mobile numbers from the 4 uploaded screenshots
+ * that have NOT yet received the Magic Show WhatsApp message. Every other contact
+ * defaults to Sent until saved progress is synced to Google Sheets.
+ */
+const MAGIC_SHOW_PENDING_SEED = new Set<string>([
+  // Screenshot 1 (Sonu - Sadashiv)
+  '9535172775', // Sonu
+  '7411699059', // Manjunath
+  '8762466362', // Anil
+  '9538590780', // Shiny
+  '9008077053', // Dinesh
+  '8088447339', // Priya
+  '6360015626', // Divakar
+  '9606428535', // Anand
+  '6300928839', // Mallikarjun
+  '9880061046', // Renuka
+  '9611637974', // Sadashiv
+  // Screenshot 4 (Rakshit - Divakar)
+  '9611154502', // Rakshit
+  '9886553231', // Harshraj
+  '9620070666', // Ashok
+  '8884764606', // Anoj
+  '9986089130', // Kula
+  '9632825788', // Chan
+  '8792964606', // Vasantha
+  '9606597552', // Mahima
+  '9538943344', // Sarvesh
+  '9481811011', // Jayanthi
+  '8904468337', // Rekha
+  '6363990757', // Pooja
+  '9880858703', // Divakar
+  // Screenshot 3 (Durga - Nikhil; remaining rows overlap Screenshot 2)
+  '8971971963', // Durga
+  '8861122814', // Gayathri
+  '9676074491', // Nikhil
+  // Screenshot 2 (Srikanthiah - Monika)
+  '9060614341', // Srikanthiah
+  '9972859989', // Aruna
+  '9741426362', // Vijay
+  '9916551443', // Amrutha
+  '9738219280', // Aruna
+  '9538686979', // Bharath
+  '9611366779', // Deepti
+  '9886130662', // Gaurav
+  '9108713461', // Vijay Lakshmi
+  '9743707500', // Radhika
+  '9686309711', // Priyanka
+  '9980006518', // Praneetha
+  '9632498295', // Monika
+]);
 
 const DEFAULT_MAGIC_SHOW_TEMPLATE = [
   'Greetings from Slide & Glide - Kids Play & Party Area,',
@@ -62,6 +115,8 @@ interface MagicShowInvitesViewProps {
   activeMembers: ActiveMember[];
   expiredMembers: ExpiredMember[];
   birthdayEnquiries: BirthdayEnquiry[];
+  sheetSentDigits: string[] | null;
+  onSaveSentToSheet: (sentDigits: string[]) => Promise<void>;
   onShowToast: (msg: string) => void;
 }
 
@@ -108,6 +163,8 @@ export function MagicShowInvitesView({
   activeMembers,
   expiredMembers,
   birthdayEnquiries,
+  sheetSentDigits,
+  onSaveSentToSheet,
   onShowToast,
 }: MagicShowInvitesViewProps) {
   const [messageTemplate, setMessageTemplate] = useState<string>(() => {
@@ -120,7 +177,7 @@ export function MagicShowInvitesView({
     return localStorage.getItem(INCLUDE_LINK_STORAGE_KEY) !== 'false';
   });
 
-  const [sentMap, setSentMap] = useState<Record<string, boolean>>(() => {
+  const [localOverrides, setLocalOverrides] = useState<Record<string, boolean>>(() => {
     if (typeof window === 'undefined') return {};
     try {
       const raw = localStorage.getItem(SENT_STORAGE_KEY);
@@ -131,6 +188,8 @@ export function MagicShowInvitesView({
       return {};
     }
   });
+  const [resetAllLocal, setResetAllLocal] = useState(false);
+  const [savingSent, setSavingSent] = useState(false);
 
   const [includeCustomerTab, setIncludeCustomerTab] = useState(true);
   const [includeMembers, setIncludeMembers] = useState(true);
@@ -140,13 +199,30 @@ export function MagicShowInvitesView({
   );
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [sentFilter, setSentFilter] = useState<SentFilter>('all');
+  const [sentFilter, setSentFilter] = useState<SentFilter>('pending');
   const [posterReady, setPosterReady] = useState(false);
   const [canShareFiles, setCanShareFiles] = useState(false);
   const [imageCopiedFlag, setImageCopiedFlag] = useState(false);
 
   const cachedPngBlobRef = useRef<Blob | null>(null);
   const cachedJpegFileRef = useRef<File | null>(null);
+
+  const sheetSentSet = useMemo(
+    () => (sheetSentDigits !== null ? new Set(sheetSentDigits) : null),
+    [sheetSentDigits]
+  );
+
+  const isDigitsSent = (digits: string): boolean => {
+    if (Object.prototype.hasOwnProperty.call(localOverrides, digits)) {
+      return Boolean(localOverrides[digits]);
+    }
+    if (resetAllLocal) return false;
+    if (sheetSentSet !== null) return sheetSentSet.has(digits);
+    return !MAGIC_SHOW_PENDING_SEED.has(digits);
+  };
+
+  const hasUnsavedSentChanges =
+    sheetSentDigits === null || resetAllLocal || Object.keys(localOverrides).length > 0;
 
   const posterAbsoluteUrl = useMemo(() => {
     if (typeof window === 'undefined') return MAGIC_SHOW_POSTER_PATH;
@@ -165,8 +241,8 @@ export function MagicShowInvitesView({
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    localStorage.setItem(SENT_STORAGE_KEY, JSON.stringify(sentMap));
-  }, [sentMap]);
+    localStorage.setItem(SENT_STORAGE_KEY, JSON.stringify(localOverrides));
+  }, [localOverrides]);
 
   useEffect(() => {
     let active = true;
@@ -235,21 +311,31 @@ export function MagicShowInvitesView({
     birthdayEnquiries,
   ]);
 
-  const sentCount = useMemo(
-    () => recipients.filter((r) => sentMap[r.digits]).length,
-    [recipients, sentMap]
-  );
+  const allKnownDigits = useMemo(() => {
+    const set = new Set<string>();
+    const add = (phone: string) => {
+      const d = extractIndianLocalDigits(phone);
+      if (d.length === 10) set.add(d);
+    };
+    for (const c of customerContacts) add(c.phone);
+    for (const m of activeMembers) add(m.phone);
+    for (const m of expiredMembers) add(m.phone);
+    for (const b of birthdayEnquiries) add(b.phone);
+    for (const p of UPLOADED_PHOTO_CONTACTS_RAW) add(p.phone);
+    for (const r of recipients) set.add(r.digits);
+    return set;
+  }, [customerContacts, activeMembers, expiredMembers, birthdayEnquiries, recipients]);
 
+  const sentCount = recipients.filter((r) => isDigitsSent(r.digits)).length;
   const pendingCount = Math.max(0, recipients.length - sentCount);
 
-  const filteredRecipients = useMemo(() => {
-    return recipients.filter((r) => {
-      if (sentFilter === 'sent' && !sentMap[r.digits]) return false;
-      if (sentFilter === 'pending' && sentMap[r.digits]) return false;
-      if (!searchQuery.trim()) return true;
-      return matchesMemberSearch(searchQuery, { name: r.name, phone: r.formattedPhone });
-    });
-  }, [recipients, sentFilter, sentMap, searchQuery]);
+  const filteredRecipients = recipients.filter((r) => {
+    const isSent = isDigitsSent(r.digits);
+    if (sentFilter === 'sent' && !isSent) return false;
+    if (sentFilter === 'pending' && isSent) return false;
+    if (!searchQuery.trim()) return true;
+    return matchesMemberSearch(searchQuery, { name: r.name, phone: r.formattedPhone });
+  });
 
   const buildMessage = () => {
     let body = messageTemplate || DEFAULT_MAGIC_SHOW_TEMPLATE;
@@ -304,12 +390,7 @@ export function MagicShowInvitesView({
   };
 
   const markSent = (digits: string, value = true) => {
-    setSentMap((prev) => {
-      if (value) return { ...prev, [digits]: true };
-      const next = { ...prev };
-      delete next[digits];
-      return next;
-    });
+    setLocalOverrides((prev) => ({ ...prev, [digits]: value }));
   };
 
   const handleWhatsAppLinkClick = (recipient: RecipientRecord) => {
@@ -347,14 +428,27 @@ export function MagicShowInvitesView({
   };
 
   const handleResetSent = () => {
-    setSentMap({});
-    onShowToast('Reset invite sent status for all contacts');
+    setResetAllLocal(true);
+    setLocalOverrides({});
+    onShowToast('Reset all contacts to Not sent — click Save to Sheet to sync across devices');
   };
 
-  const nextPendingRecipient = useMemo(
-    () => recipients.find((r) => !sentMap[r.digits]) ?? null,
-    [recipients, sentMap]
-  );
+  const handleSaveProgress = async () => {
+    setSavingSent(true);
+    try {
+      const sentDigitsToSave: string[] = [];
+      for (const digits of allKnownDigits) {
+        if (isDigitsSent(digits)) sentDigitsToSave.push(digits);
+      }
+      await onSaveSentToSheet(sentDigitsToSave);
+      setResetAllLocal(false);
+      setLocalOverrides({});
+    } finally {
+      setSavingSent(false);
+    }
+  };
+
+  const nextPendingRecipient = recipients.find((r) => !isDigitsSent(r.digits)) ?? null;
 
   return (
     <div className="space-y-6">
@@ -547,8 +641,8 @@ export function MagicShowInvitesView({
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
-              <div className="relative w-full sm:w-64">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-full sm:w-56">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#736A8A]" />
                 <input
                   type="text"
@@ -568,6 +662,26 @@ export function MagicShowInvitesView({
                   </button>
                 )}
               </div>
+
+              <button
+                type="button"
+                onClick={() => void handleSaveProgress()}
+                disabled={savingSent}
+                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                  hasUnsavedSentChanges
+                    ? 'bg-[#6D28D9] text-white hover:bg-[#5B21B6]'
+                    : 'border border-[#0F766E]/35 bg-[#0F766E]/[0.06] text-[#0F766E] hover:bg-[#0F766E]/[0.12]'
+                }`}
+              >
+                <Save className="h-3.5 w-3.5" />
+                <span>
+                  {savingSent
+                    ? 'Saving...'
+                    : hasUnsavedSentChanges
+                    ? 'Save Progress to Sheet'
+                    : 'Synced with Sheet'}
+                </span>
+              </button>
 
               {sentCount > 0 && (
                 <button
@@ -663,7 +777,7 @@ export function MagicShowInvitesView({
             </thead>
             <tbody className="divide-y divide-[#E6DFEF]">
               {filteredRecipients.map((recipient) => {
-                const isSent = Boolean(sentMap[recipient.digits]);
+                const isSent = isDigitsSent(recipient.digits);
                 return (
                   <tr
                     key={recipient.digits}
