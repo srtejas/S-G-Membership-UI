@@ -2,6 +2,7 @@ import {
   ActiveMember,
   BirthdayEnquiry,
   BirthdayStatus,
+  CustomerContact,
   DecorationOption,
   DurationUnit,
   ExpiredMember,
@@ -139,6 +140,13 @@ const BIRTHDAY_HEADERS = [
   'Status',
   'Created Date',
 ];
+
+const CUSTOMER_HEADERS = ['Name', 'Contact Number'];
+
+const DEFAULT_CUSTOMER_COL_MAP: Record<string, number> = {
+  name: 0,
+  phone: 1,
+};
 
 export const DEFAULT_BIRTHDAY_ENQUIRY_MESSAGE =
   "Thanks for the details. We can accommodate 30+ kids inside the play area and their parents in the party hall area. Party venue for 2.5-3 hours, basic decoration of 1 balloon stand, accessories including cake stand etc, cleaning, entry for 15 kids will be charged at 9,999 Rs as an initial offer price. It will be an additional 299 Rs per kid's entry. We encourage you to arrange snacks based on your taste and preferences. We can also get it arranged from a place you prefer and you can pay them directly. We can discuss if you need specific themed decor or anything additional, we will cater for you.";
@@ -1319,6 +1327,7 @@ export async function loadWorkbookData(
   const plansTitle = findMatchingTab(existingTitles, 'plan', 'Plans');
   const logTitle = findMatchingTab(existingTitles, 'log', 'Session Log');
   const birthdayTitle = findMatchingTab(existingTitles, 'birthday', 'Birthday Enquiries');
+  const customerTitle = findMatchingTab(existingTitles, 'customer', 'Customer Information');
 
   const missingTabs: string[] = [];
   if (!activeTitle) missingTabs.push('Active Members');
@@ -1326,9 +1335,10 @@ export async function loadWorkbookData(
   if (!plansTitle) missingTabs.push('Plans');
   if (!logTitle) missingTabs.push('Session Log');
   if (!birthdayTitle) missingTabs.push('Birthday Enquiries');
+  if (!customerTitle) missingTabs.push('Customer Information');
 
   const tabsToFetch: Array<{
-    key: 'active' | 'expired' | 'plans' | 'log' | 'birthday';
+    key: 'active' | 'expired' | 'plans' | 'log' | 'birthday' | 'customer';
     range: string;
   }> = [];
   if (activeTitle) tabsToFetch.push({ key: 'active', range: quoteSheetTitle(activeTitle) });
@@ -1336,13 +1346,18 @@ export async function loadWorkbookData(
   if (plansTitle) tabsToFetch.push({ key: 'plans', range: `${quoteSheetTitle(plansTitle)}!A2:F` });
   if (logTitle) tabsToFetch.push({ key: 'log', range: `${quoteSheetTitle(logTitle)}!A2:F` });
   if (birthdayTitle) tabsToFetch.push({ key: 'birthday', range: quoteSheetTitle(birthdayTitle) });
+  if (customerTitle) tabsToFetch.push({ key: 'customer', range: quoteSheetTitle(customerTitle) });
 
-  const valuesByKey: Record<'active' | 'expired' | 'plans' | 'log' | 'birthday', unknown[][]> = {
+  const valuesByKey: Record<
+    'active' | 'expired' | 'plans' | 'log' | 'birthday' | 'customer',
+    unknown[][]
+  > = {
     active: [],
     expired: [],
     plans: [],
     log: [],
     birthday: [],
+    customer: [],
   };
 
   if (tabsToFetch.length > 0) {
@@ -1537,6 +1552,68 @@ export async function loadWorkbookData(
     })
     .filter((item): item is BirthdayEnquiry => item !== null);
 
+  // Parse and deduplicate Customer Information rows by normalized 10-digit phone number
+  const customerRowsRaw = valuesByKey.customer;
+  let customerHeaderIdx = -1;
+  if (customerRowsRaw.length > 0) {
+    const firstCells = customerRowsRaw[0].map((v) => cleanCell(v).toLowerCase());
+    if (
+      firstCells.some(
+        (c) =>
+          c.includes('name') ||
+          c.includes('phone') ||
+          c.includes('contact') ||
+          c.includes('mobile') ||
+          c.includes('number')
+      )
+    ) {
+      customerHeaderIdx = 0;
+    }
+  }
+  const customerHeaders =
+    customerHeaderIdx >= 0
+      ? customerRowsRaw[customerHeaderIdx].map((v) =>
+          cleanCell(v).toLowerCase().replace(/[^a-z0-9]/g, '')
+        )
+      : [];
+  const customerColMap: Record<string, number> = { ...DEFAULT_CUSTOMER_COL_MAP };
+  if (customerHeaders.length > 0) {
+    const nameIdx = customerHeaders.findIndex((h) => h.includes('name'));
+    const phoneIdx = customerHeaders.findIndex(
+      (h) =>
+        h.includes('contact') ||
+        h.includes('phone') ||
+        h.includes('mobile') ||
+        h.includes('number') ||
+        h.includes('whatsapp') ||
+        h.includes('tel')
+    );
+    if (nameIdx >= 0) customerColMap.name = nameIdx;
+    if (phoneIdx >= 0) customerColMap.phone = phoneIdx;
+    if (customerColMap.name === customerColMap.phone) {
+      customerColMap.name = 0;
+      customerColMap.phone = 1;
+    }
+  }
+  const customerStartIdx = customerHeaderIdx >= 0 ? customerHeaderIdx + 1 : 0;
+  const seenCustomerPhones = new Set<string>();
+  const customerContacts: CustomerContact[] = [];
+  customerRowsRaw.slice(customerStartIdx).forEach((row, sliceIdx) => {
+    const name = cleanCell(row[customerColMap.name]);
+    const rawPhone = row[customerColMap.phone];
+    const localDigits = extractIndianLocalDigits(rawPhone);
+    if (!name && !localDigits) return;
+    if (localDigits.length === 10) {
+      if (seenCustomerPhones.has(localDigits)) return;
+      seenCustomerPhones.add(localDigits);
+    }
+    customerContacts.push({
+      rowNumber: customerStartIdx + sliceIdx + 1,
+      name: name || 'Unknown',
+      phone: formatPhoneWithPlus91(rawPhone) || cleanCell(rawPhone),
+    });
+  });
+
   return {
     meta: {
       spreadsheetId: spreadsheet.spreadsheetId,
@@ -1549,6 +1626,7 @@ export async function loadWorkbookData(
         plansTitle,
         logTitle,
         birthdayTitle,
+        customerTitle,
         sheetIds,
         activeColMap: activeLayout.colMap,
         activeColumnCount: activeLayout.colCount,
@@ -1556,11 +1634,14 @@ export async function loadWorkbookData(
         expiredColumnCount: expiredLayout.colCount,
         birthdayColMap: birthdayLayout.colMap,
         birthdayColumnCount: birthdayLayout.colCount,
+        customerColMap,
+        customerColumnCount: Math.max(2, customerHeaders.length),
       },
     },
     activeMembers,
     expiredMembers,
     birthdayEnquiries,
+    customerContacts,
     plans: parsedPlans,
     whatsappTemplate,
     expiryTemplate,
@@ -1612,6 +1693,8 @@ export async function initializeMissingTabs(
       headerPayloads.push({ range: "'Session Log'!A1:F1", values: [LOG_HEADERS] });
     } else if (title === 'Birthday Enquiries') {
       headerPayloads.push({ range: "'Birthday Enquiries'!A1:K1", values: [BIRTHDAY_HEADERS] });
+    } else if (title === 'Customer Information') {
+      headerPayloads.push({ range: "'Customer Information'!A1:B1", values: [CUSTOMER_HEADERS] });
     }
   }
 
@@ -1646,6 +1729,7 @@ export async function createMembershipWorkbook(
         { properties: { title: 'Plans', gridProperties: { frozenRowCount: 1 } } },
         { properties: { title: 'Session Log', gridProperties: { frozenRowCount: 1 } } },
         { properties: { title: 'Birthday Enquiries', gridProperties: { frozenRowCount: 1 } } },
+        { properties: { title: 'Customer Information', gridProperties: { frozenRowCount: 1 } } },
       ],
     }),
   });
@@ -1675,6 +1759,7 @@ export async function createMembershipWorkbook(
           },
           { range: "'Session Log'!A1:F1", values: [LOG_HEADERS] },
           { range: "'Birthday Enquiries'!A1:K1", values: [BIRTHDAY_HEADERS] },
+          { range: "'Customer Information'!A1:B1", values: [CUSTOMER_HEADERS] },
         ],
       }),
     }
@@ -1696,6 +1781,7 @@ export async function createMembershipWorkbook(
       plansTitle: 'Plans',
       logTitle: 'Session Log',
       birthdayTitle: 'Birthday Enquiries',
+      customerTitle: 'Customer Information',
       sheetIds,
     },
   };
@@ -1894,6 +1980,7 @@ export async function addBirthdayEnquiry(
       }),
     }
   );
+  await tryAutoSyncCustomer(token, meta, enquiry.name, enquiry.phone);
   return {
     ...enquiry,
     phone: formatPhoneWithPlus91(enquiry.phone),
@@ -1934,6 +2021,7 @@ export async function updateBirthdayEnquiry(
       }),
     }
   );
+  await tryAutoSyncCustomer(token, meta, enquiry.name, enquiry.phone);
 }
 
 export async function addActiveMember(
@@ -1973,6 +2061,7 @@ export async function addActiveMember(
       }),
     }
   );
+  await tryAutoSyncCustomer(token, meta, member.name, member.phone);
 }
 
 export async function updateActiveMember(
@@ -2006,6 +2095,7 @@ export async function updateActiveMember(
       }),
     }
   );
+  await tryAutoSyncCustomer(token, meta, member.name, member.phone);
 }
 
 export async function updateExpiredMember(
@@ -2261,3 +2351,260 @@ export async function savePlansAndTemplate(
     }
   );
 }
+
+/**
+ * Ensures the Customer Information tab exists in the spreadsheet and reads
+ * its live rows & header column map so duplicate detection is always exact.
+ */
+async function loadOrEnsureCustomerTab(
+  token: string,
+  meta: WorkbookMeta,
+  createIfMissing: boolean
+): Promise<{
+  tabTitle: string;
+  colMap: Record<string, number>;
+  nextRowNumber: number;
+  existingByDigits: Map<string, string>;
+} | null> {
+  let tabTitle = meta.tabs.customerTitle;
+  const safeId = encodeURIComponent(meta.spreadsheetId);
+
+  if (!tabTitle) {
+    if (!createIfMissing) return null;
+    await sheetsFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${safeId}:batchUpdate`,
+      token,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          requests: [
+            {
+              addSheet: {
+                properties: {
+                  title: 'Customer Information',
+                  gridProperties: { frozenRowCount: 1 },
+                },
+              },
+            },
+          ],
+        }),
+      }
+    );
+    tabTitle = 'Customer Information';
+    const headerRange = encodeURIComponent(`${quoteSheetTitle(tabTitle)}!A1:B1`);
+    await sheetsFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${headerRange}?valueInputOption=RAW`,
+      token,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ values: [CUSTOMER_HEADERS] }),
+      }
+    );
+    return {
+      tabTitle,
+      colMap: { ...DEFAULT_CUSTOMER_COL_MAP },
+      nextRowNumber: 2,
+      existingByDigits: new Map(),
+    };
+  }
+
+  const readRange = encodeURIComponent(quoteSheetTitle(tabTitle));
+  const data = await sheetsFetch<{ values?: unknown[][] }>(
+    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${readRange}`,
+    token
+  );
+  const rows = data.values ?? [];
+
+  if (rows.length === 0) {
+    const headerRange = encodeURIComponent(`${quoteSheetTitle(tabTitle)}!A1:B1`);
+    await sheetsFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${headerRange}?valueInputOption=RAW`,
+      token,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ values: [CUSTOMER_HEADERS] }),
+      }
+    );
+    return {
+      tabTitle,
+      colMap: { ...DEFAULT_CUSTOMER_COL_MAP },
+      nextRowNumber: 2,
+      existingByDigits: new Map(),
+    };
+  }
+
+  const firstCells = rows[0].map((v) => cleanCell(v).toLowerCase());
+  const hasHeader = firstCells.some(
+    (c) =>
+      c.includes('name') ||
+      c.includes('phone') ||
+      c.includes('contact') ||
+      c.includes('mobile') ||
+      c.includes('number')
+  );
+  const colMap: Record<string, number> = { ...DEFAULT_CUSTOMER_COL_MAP };
+  if (hasHeader) {
+    const normalized = firstCells.map((c) => c.replace(/[^a-z0-9]/g, ''));
+    const nameIdx = normalized.findIndex((h) => h.includes('name'));
+    const phoneIdx = normalized.findIndex(
+      (h) =>
+        h.includes('contact') ||
+        h.includes('phone') ||
+        h.includes('mobile') ||
+        h.includes('number') ||
+        h.includes('whatsapp') ||
+        h.includes('tel')
+    );
+    if (nameIdx >= 0) colMap.name = nameIdx;
+    if (phoneIdx >= 0) colMap.phone = phoneIdx;
+    if (colMap.name === colMap.phone) {
+      colMap.name = 0;
+      colMap.phone = 1;
+    }
+  }
+
+  const existingByDigits = new Map<string, string>();
+  const startIdx = hasHeader ? 1 : 0;
+  let lastNonEmptyRow = hasHeader ? 1 : 0;
+  for (let i = startIdx; i < rows.length; i++) {
+    const r = rows[i] ?? [];
+    const name = cleanCell(r[colMap.name]);
+    const phoneRaw = r[colMap.phone];
+    const digits = extractIndianLocalDigits(phoneRaw);
+    if (name || digits) {
+      lastNonEmptyRow = i + 1;
+    }
+    if (digits.length === 10 && !existingByDigits.has(digits)) {
+      existingByDigits.set(digits, name || 'Customer');
+    }
+  }
+
+  return {
+    tabTitle,
+    colMap,
+    nextRowNumber: Math.max(2, lastNonEmptyRow + 1),
+    existingByDigits,
+  };
+}
+
+/**
+ * Best-effort auto-sync helper called after member/birthday writes.
+ * Never throws so primary ledger saves always succeed even before the tab is initialized.
+ */
+async function tryAutoSyncCustomer(
+  token: string,
+  meta: WorkbookMeta,
+  name: string,
+  phone: string
+): Promise<void> {
+  const digits = extractIndianLocalDigits(phone);
+  const cleanName = cleanCell(name);
+  if (!cleanName || digits.length !== 10 || !meta.tabs.customerTitle) return;
+  try {
+    await addCustomerContact(token, meta, cleanName, phone, false);
+  } catch {
+    // Do not interrupt member/birthday saves if customer sync fails
+  }
+}
+
+export async function addCustomerContact(
+  token: string,
+  meta: WorkbookMeta,
+  name: string,
+  phone: string,
+  createTabIfMissing = true
+): Promise<{ added: boolean; existingName?: string }> {
+  const cleanName = cleanCell(name);
+  const digits = extractIndianLocalDigits(phone);
+  if (!cleanName) throw new Error('Customer name is required.');
+  if (digits.length !== 10) {
+    throw new Error('Please enter a valid 10-digit Indian mobile number.');
+  }
+
+  const info = await loadOrEnsureCustomerTab(token, meta, createTabIfMissing);
+  if (!info) return { added: false };
+
+  const existing = info.existingByDigits.get(digits);
+  if (existing) {
+    return { added: false, existingName: existing };
+  }
+
+  const rowValues: string[] = ['', ''];
+  rowValues[info.colMap.name] = cleanName;
+  rowValues[info.colMap.phone] = formatPhoneWithPlus91(digits);
+  const lastCol = columnLetter(Math.max(1, info.colMap.name, info.colMap.phone));
+  const safeId = encodeURIComponent(meta.spreadsheetId);
+  const range = encodeURIComponent(
+    `${quoteSheetTitle(info.tabTitle)}!A${info.nextRowNumber}:${lastCol}${info.nextRowNumber}`
+  );
+  await sheetsFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${range}?valueInputOption=RAW`,
+    token,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ values: [rowValues] }),
+    }
+  );
+  return { added: true };
+}
+
+export async function syncCustomersToSheet(
+  token: string,
+  meta: WorkbookMeta,
+  entries: Array<{ name: string; phone: string }>
+): Promise<{ addedCount: number; skippedDuplicates: number; skippedInvalid: number }> {
+  const info = await loadOrEnsureCustomerTab(token, meta, true);
+  if (!info) {
+    throw new Error('Could not access or create the Customer Information tab.');
+  }
+
+  const seen = new Set(info.existingByDigits.keys());
+  const rowsToWrite: string[][] = [];
+  let skippedDuplicates = 0;
+  let skippedInvalid = 0;
+
+  for (const entry of entries) {
+    const cleanName = cleanCell(entry.name);
+    const digits = extractIndianLocalDigits(entry.phone);
+    if (!cleanName || digits.length !== 10) {
+      skippedInvalid += 1;
+      continue;
+    }
+    if (seen.has(digits)) {
+      skippedDuplicates += 1;
+      continue;
+    }
+    seen.add(digits);
+    const row: string[] = ['', ''];
+    row[info.colMap.name] = cleanName;
+    row[info.colMap.phone] = formatPhoneWithPlus91(digits);
+    rowsToWrite.push(row);
+  }
+
+  if (rowsToWrite.length === 0) {
+    return { addedCount: 0, skippedDuplicates, skippedInvalid };
+  }
+
+  const startRow = info.nextRowNumber;
+  const endRow = startRow + rowsToWrite.length - 1;
+  const lastCol = columnLetter(Math.max(1, info.colMap.name, info.colMap.phone));
+  const safeId = encodeURIComponent(meta.spreadsheetId);
+  const range = encodeURIComponent(
+    `${quoteSheetTitle(info.tabTitle)}!A${startRow}:${lastCol}${endRow}`
+  );
+  await sheetsFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${range}?valueInputOption=RAW`,
+    token,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ values: rowsToWrite }),
+    }
+  );
+
+  return {
+    addedCount: rowsToWrite.length,
+    skippedDuplicates,
+    skippedInvalid,
+  };
+}
+

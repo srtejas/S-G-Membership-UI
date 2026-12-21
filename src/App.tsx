@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Archive,
   BarChart3,
+  BookUser,
   Cake,
   Check,
   CreditCard,
@@ -15,12 +16,14 @@ import {
   RefreshCw,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Users,
 } from 'lucide-react';
 import {
   ActiveMember,
   BirthdayEnquiry,
   ConfirmRequest,
+  CustomerContact,
   ExpiredMember,
   PlanConfig,
   SessionLogEntry,
@@ -36,6 +39,7 @@ import {
 import {
   addActiveMember,
   addBirthdayEnquiry,
+  addCustomerContact,
   cacheActiveDigitalCards,
   createMembershipWorkbook,
   DEFAULT_EXPIRY_WHATSAPP_TEMPLATE,
@@ -54,12 +58,15 @@ import {
   renewExpiredMember,
   savePlansAndTemplate,
   SheetsAuthError,
+  syncCustomersToSheet,
   updateActiveMember,
   updateBirthdayEnquiry,
   updateExpiredMember,
 } from './lib/sheets';
 import {
   daysRemainingIST,
+  extractIndianLocalDigits,
+  formatPhoneWithPlus91,
   getMemberHealthStatus,
   isMemberCardActive,
   suggestExpiryReason,
@@ -82,6 +89,8 @@ import { PlansSettingsView } from './components/PlansSettingsView';
 import { SessionLogView } from './components/SessionLogView';
 import { DigitalCardsHubView } from './components/DigitalCardsHubView';
 import { MemberSearchView } from './components/MemberSearchView';
+import { CustomerInfoView } from './components/CustomerInfoView';
+import { MagicShowInvitesView } from './components/MagicShowInvitesView';
 
 type ActiveView =
   | 'dashboard'
@@ -89,6 +98,8 @@ type ActiveView =
   | 'active'
   | 'expired'
   | 'birthdays'
+  | 'customers'
+  | 'magicshow'
   | 'cards'
   | 'plans'
   | 'log';
@@ -114,6 +125,7 @@ export default function App() {
   const [activeMembers, setActiveMembers] = useState<ActiveMember[]>([]);
   const [expiredMembers, setExpiredMembers] = useState<ExpiredMember[]>([]);
   const [birthdayEnquiries, setBirthdayEnquiries] = useState<BirthdayEnquiry[]>([]);
+  const [customerContacts, setCustomerContacts] = useState<CustomerContact[]>([]);
   const [plans, setPlans] = useState<PlanConfig[]>(DEFAULT_PLANS);
   const [whatsappTemplate, setWhatsappTemplate] = useState(DEFAULT_WHATSAPP_TEMPLATE);
   const [expiryTemplate, setExpiryTemplate] = useState(DEFAULT_EXPIRY_WHATSAPP_TEMPLATE);
@@ -198,11 +210,14 @@ export default function App() {
         );
 
         // Automatically move members whose expiry date is strictly past today (IST)
+        const hasCoreTabs = !data.meta.missingTabs.some(
+          (t) => t === 'Active Members' || t === 'Expired Members' || t === 'Session Log'
+        );
         if (
           autoExpireOnSyncRef.current &&
           !options?.skipAutoExpire &&
           !autoExpiringRef.current &&
-          data.meta.missingTabs.length === 0
+          hasCoreTabs
         ) {
           const pastDateMembers = data.activeMembers.filter((m) => {
             const daysLeft = daysRemainingIST(m.expiryDate);
@@ -248,6 +263,7 @@ export default function App() {
         setActiveMembers(data.activeMembers);
         setExpiredMembers(data.expiredMembers);
         setBirthdayEnquiries(data.birthdayEnquiries);
+        setCustomerContacts(data.customerContacts);
         setPlans(data.plans);
         setWhatsappTemplate(data.whatsappTemplate);
         setExpiryTemplate(data.expiryTemplate);
@@ -328,6 +344,7 @@ export default function App() {
     setActiveMembers([]);
     setExpiredMembers([]);
     setBirthdayEnquiries([]);
+    setCustomerContacts([]);
     setRecentLogs([]);
     setSyncError(null);
   };
@@ -398,10 +415,10 @@ export default function App() {
     setConfirmRequest({
       title: 'Create new Google Sheet workbook?',
       description:
-        'This creates a new spreadsheet in your Google account with five formatted tabs ready for staff tracking.',
+        'This creates a new spreadsheet in your Google account with six formatted tabs ready for staff tracking.',
       details: [
         `Spreadsheet name: ${customTitle}`,
-        'Tabs: Active Members, Expired Members, Plans, Session Log, Birthday Enquiries',
+        'Tabs: Active Members, Expired Members, Plans, Session Log, Birthday Enquiries, Customer Information',
         'Memberships configured: Lite (1 mo), Standard (10 / 3 mo), Plus (20 / 6 mo), Premier (365 days)',
       ],
       confirmLabel: 'Create Google Sheet',
@@ -842,6 +859,136 @@ export default function App() {
     [activeMembers]
   );
 
+  const handleAddCustomer = (name: string, phone: string) => {
+    const token = requireToken();
+    if (!token || !workbookMeta) return;
+    const digits = extractIndianLocalDigits(phone);
+    const formattedPhone = formatPhoneWithPlus91(digits);
+    const existing = customerContacts.find(
+      (c) => extractIndianLocalDigits(c.phone) === digits
+    );
+    if (existing) {
+      showToast(`Duplicate skipped — ${formattedPhone} is already saved under ${existing.name}`);
+      return;
+    }
+
+    const creatingTab = workbookMeta.missingTabs.includes('Customer Information');
+    setConfirmRequest({
+      title: `Save ${name} to Customer Information?`,
+      description: creatingTab
+        ? 'This creates the "Customer Information" tab (Name & Contact Number) and adds this contact.'
+        : 'This appends a unique Name and Contact Number row to the Customer Information tab.',
+      details: [
+        `Name: ${name}`,
+        `Contact Number: ${formattedPhone}`,
+        'Duplicates are checked live against the sheet before saving',
+      ],
+      confirmLabel: creatingTab ? 'Create Tab & Save' : 'Save Customer',
+      onConfirm: async () => {
+        try {
+          const result = await runWithToken(token, async (freshToken) => {
+            const res = await addCustomerContact(
+              freshToken,
+              workbookMeta,
+              name,
+              formattedPhone,
+              true
+            );
+            await loadWorkbook(freshToken, workbookMeta.spreadsheetId, {
+              skipAutoExpire: true,
+            });
+            return res;
+          });
+          if (result.added) {
+            showToast(`Saved ${name} to Customer Information`);
+          } else {
+            showToast(
+              `Duplicate skipped — already saved under ${result.existingName || 'another contact'}`
+            );
+          }
+        } catch (err) {
+          handleAuthFailure(err);
+          throw err;
+        }
+      },
+    });
+  };
+
+  const handleBulkSyncCustomers = (
+    entries: Array<{ name: string; phone: string }>,
+    label: string
+  ) => {
+    const token = requireToken();
+    if (!token || !workbookMeta || entries.length === 0) return;
+
+    const existingDigits = new Set(
+      customerContacts
+        .map((c) => extractIndianLocalDigits(c.phone))
+        .filter((d) => d.length === 10)
+    );
+    const batchSeen = new Set<string>();
+    let uniqueCount = 0;
+    let duplicateCount = 0;
+    for (const entry of entries) {
+      const digits = extractIndianLocalDigits(entry.phone);
+      if (!entry.name.trim() || digits.length !== 10) continue;
+      if (existingDigits.has(digits) || batchSeen.has(digits)) {
+        duplicateCount += 1;
+        continue;
+      }
+      batchSeen.add(digits);
+      uniqueCount += 1;
+    }
+
+    if (uniqueCount === 0) {
+      showToast('All valid contacts are already in Customer Information');
+      return;
+    }
+
+    const creatingTab = workbookMeta.missingTabs.includes('Customer Information');
+    setConfirmRequest({
+      title: creatingTab
+        ? `Create Customer Information tab & insert ${uniqueCount} contacts?`
+        : `Insert ${uniqueCount} unique contacts into Customer Information?`,
+      description: `This syncs contacts from ${label} into the 2-column "Customer Information" tab (Name & Contact Number) while filtering out duplicates.`,
+      details: [
+        `Target sheet: ${workbookMeta.title}`,
+        creatingTab
+          ? 'Creates new tab: Customer Information (Name, Contact Number)'
+          : `Appends to tab: ${workbookMeta.tabs.customerTitle}`,
+        `Unique new contacts to insert: ${uniqueCount}`,
+        duplicateCount > 0
+          ? `Duplicates skipped automatically: ${duplicateCount}`
+          : 'Re-checks live sheet rows for duplicates before writing',
+      ],
+      confirmLabel: creatingTab ? 'Create Tab & Insert' : 'Insert Unique Contacts',
+      onConfirm: async () => {
+        try {
+          const result = await runWithToken(token, async (freshToken) => {
+            const res = await syncCustomersToSheet(freshToken, workbookMeta, entries);
+            await loadWorkbook(freshToken, workbookMeta.spreadsheetId, {
+              skipAutoExpire: true,
+            });
+            return res;
+          });
+          showToast(
+            `Inserted ${result.addedCount} unique contact${
+              result.addedCount === 1 ? '' : 's'
+            }` +
+              (result.skippedDuplicates > 0
+                ? ` (${result.skippedDuplicates} duplicate${
+                    result.skippedDuplicates === 1 ? '' : 's'
+                  } skipped)`
+                : '')
+          );
+        } catch (err) {
+          handleAuthFailure(err);
+          throw err;
+        }
+      },
+    });
+  };
+
   const viewTitle =
     currentView === 'dashboard'
       ? 'Dashboard'
@@ -853,6 +1000,10 @@ export default function App() {
       ? 'Expired Members'
       : currentView === 'birthdays'
       ? 'Birthday Enquiries'
+      : currentView === 'customers'
+      ? 'Customer Information'
+      : currentView === 'magicshow'
+      ? 'Magic Show Invites'
       : currentView === 'cards'
       ? 'Digital Cards'
       : currentView === 'plans'
@@ -1084,6 +1235,50 @@ export default function App() {
                 </span>
                 <span className="ml-3 font-mono text-xs text-[#736A8A] tabular-nums">
                   {openBirthdayCount}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCurrentView('customers')}
+                className={`flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  currentView === 'customers'
+                    ? 'bg-white text-[#1E1B7A] shadow-xs'
+                    : 'text-[#554D6B] hover:bg-white/70 hover:text-[#1E1B7A]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <BookUser
+                    className={`h-4 w-4 ${
+                      currentView === 'customers' ? 'text-[#DB2777]' : 'text-[#736A8A]'
+                    }`}
+                  />
+                  <span>Customers</span>
+                </span>
+                <span className="ml-3 font-mono text-xs text-[#736A8A] tabular-nums">
+                  {customerContacts.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCurrentView('magicshow')}
+                className={`flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  currentView === 'magicshow'
+                    ? 'bg-white text-[#1E1B7A] shadow-xs'
+                    : 'text-[#554D6B] hover:bg-white/70 hover:text-[#1E1B7A]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Sparkles
+                    className={`h-4 w-4 ${
+                      currentView === 'magicshow' ? 'text-[#DB2777]' : 'text-[#736A8A]'
+                    }`}
+                  />
+                  <span>Magic Show</span>
+                </span>
+                <span className="ml-3 text-[10px] font-semibold uppercase tracking-wide text-[#DB2777]">
+                  25 Dec
                 </span>
               </button>
 
@@ -1336,8 +1531,8 @@ export default function App() {
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-[#554D6B]">
-                  Initialize these tabs so Active Members, Expired Members, Plans, and Session Log
-                  sync cleanly inside this spreadsheet.
+                  Initialize these tabs so Active Members, Expired Members, Plans, Session Log,
+                  Birthday Enquiries, and Customer Information sync cleanly inside this spreadsheet.
                 </p>
               </div>
               <button
@@ -1371,6 +1566,8 @@ export default function App() {
               {currentView !== 'dashboard' &&
                 currentView !== 'search' &&
                 currentView !== 'birthdays' &&
+                currentView !== 'customers' &&
+                currentView !== 'magicshow' &&
                 currentView !== 'cards' && (
                 <div className="grid grid-cols-2 divide-y divide-[#E6DFEF] overflow-hidden rounded-xl border border-[#E6DFEF] bg-white sm:grid-cols-4 sm:divide-x sm:divide-y-0">
                   <div className="px-5 py-4">
@@ -1510,6 +1707,31 @@ export default function App() {
                   onOpenWhatsApp={(enquiry) =>
                     setBirthdayWhatsAppState({ enquiry, justAdded: false })
                   }
+                />
+              )}
+
+              {currentView === 'customers' && (
+                <CustomerInfoView
+                  contacts={customerContacts}
+                  activeMembers={activeMembers}
+                  expiredMembers={expiredMembers}
+                  birthdayEnquiries={birthdayEnquiries}
+                  loading={loadingWorkbook}
+                  missingCustomerTab={workbookMeta.missingTabs.includes('Customer Information')}
+                  onInitializeTabs={handleRequestInitializeTabs}
+                  onAddCustomer={handleAddCustomer}
+                  onSyncEntries={handleBulkSyncCustomers}
+                  onOpenMagicShowInvites={() => setCurrentView('magicshow')}
+                />
+              )}
+
+              {currentView === 'magicshow' && (
+                <MagicShowInvitesView
+                  customerContacts={customerContacts}
+                  activeMembers={activeMembers}
+                  expiredMembers={expiredMembers}
+                  birthdayEnquiries={birthdayEnquiries}
+                  onShowToast={showToast}
                 />
               )}
 

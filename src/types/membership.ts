@@ -71,6 +71,12 @@ export interface BirthdayEnquiry {
   createdAt: string;
 }
 
+export interface CustomerContact {
+  rowNumber: number;
+  name: string;
+  phone: string;
+}
+
 export interface WorkbookMeta {
   spreadsheetId: string;
   title: string;
@@ -82,6 +88,7 @@ export interface WorkbookMeta {
     plansTitle: string;
     logTitle: string;
     birthdayTitle: string;
+    customerTitle: string;
     sheetIds: Record<string, number>;
     activeColMap?: Record<string, number>;
     activeColumnCount?: number;
@@ -89,6 +96,8 @@ export interface WorkbookMeta {
     expiredColumnCount?: number;
     birthdayColMap?: Record<string, number>;
     birthdayColumnCount?: number;
+    customerColMap?: Record<string, number>;
+    customerColumnCount?: number;
   };
 }
 
@@ -97,6 +106,7 @@ export interface LedgerPayload {
   activeMembers: ActiveMember[];
   expiredMembers: ExpiredMember[];
   birthdayEnquiries: BirthdayEnquiry[];
+  customerContacts: CustomerContact[];
   plans: PlanConfig[];
   whatsappTemplate: string;
   expiryTemplate: string;
