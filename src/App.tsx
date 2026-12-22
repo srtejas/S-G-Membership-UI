@@ -105,7 +105,7 @@ type ActiveView =
   | 'plans'
   | 'log';
 
-const ACTIVE_SHEET_STORAGE_KEY = 'sg_active_spreadsheet_id';
+const ACTIVE_SHEET_STORAGE_KEY = 'sg_active_spreadsheet_id_v2';
 const AUTO_EXPIRE_STORAGE_KEY = 'sg_auto_expire_on_sync';
 const LOGO_SRC = '/assets/aistudio/Raw_logo_1771e965.png';
 

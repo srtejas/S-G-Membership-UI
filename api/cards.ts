@@ -231,7 +231,7 @@ function normalizeBenefitsNote(text: string, membershipName: string): string {
     .trim();
 }
 
-const DEFAULT_SPREADSHEET_ID = '1XRqL1cw5WgQzHpijA_z5iPRiG0HMMWAcaJRVVjkggNI';
+const DEFAULT_SPREADSHEET_ID = '1TN5fmIe-fw4O920s9I8uM-HOdvfEdyeOoND-bFX2iGc';
 
 function getGoogleSheetsConfig(): {
   spreadsheetId: string;
