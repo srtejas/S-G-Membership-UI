@@ -233,37 +233,132 @@ function normalizeBenefitsNote(text: string, membershipName: string): string {
 
 const DEFAULT_SPREADSHEET_ID = '1TN5fmIe-fw4O920s9I8uM-HOdvfEdyeOoND-bFX2iGc';
 
-function getGoogleSheetsConfig(): {
-  spreadsheetId: string;
-  creds: ServiceAccountCreds;
-} | null {
-  const rawId = process.env.GOOGLE_SPREADSHEET_ID?.trim() || DEFAULT_SPREADSHEET_ID;
-  const rawJson = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim() ?? '';
-  if (!rawId || !rawJson) return null;
-
-  const spreadsheetId = extractSpreadsheetId(rawId);
-  if (!spreadsheetId) return null;
-
-  try {
-    const parsed = JSON.parse(rawJson) as Partial<ServiceAccountCreds>;
-    if (
-      typeof parsed.client_email !== 'string' ||
-      !parsed.client_email.trim() ||
-      typeof parsed.private_key !== 'string' ||
-      !parsed.private_key.trim()
-    ) {
-      return null;
+type SheetsConfigResult =
+  | {
+      ok: true;
+      spreadsheetId: string;
+      creds: ServiceAccountCreds;
     }
-    return {
-      spreadsheetId,
-      creds: {
-        client_email: parsed.client_email.trim(),
-        private_key: parsed.private_key.replace(/\\n/g, '\n'),
-      },
+  | {
+      ok: false;
+      error: string;
     };
-  } catch {
-    return null;
+
+function stripWrappingQuotes(value: string): string {
+  const trimmed = value.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+      (trimmed.startsWith('`') && trimmed.endsWith('`')))
+  ) {
+    return trimmed.slice(1, -1).trim();
   }
+  return trimmed;
+}
+
+function tryParseCredsObject(raw: string): Partial<ServiceAccountCreds> | null {
+  const candidates: string[] = [];
+  const base = raw.trim();
+  const unquoted = stripWrappingQuotes(base);
+  candidates.push(base);
+  if (unquoted !== base) candidates.push(unquoted);
+
+  // Handle literal newlines pasted inside a JSON private_key field
+  candidates.push(unquoted.replace(/\r?\n/g, '\\n'));
+  // Handle escaped quotes from shell/dashboard wrapping (e.g. {\"type\":...})
+  if (unquoted.includes('\\"')) {
+    candidates.push(unquoted.replace(/\\"/g, '"'));
+  }
+
+  // Handle base64-encoded service account JSON
+  if (!unquoted.startsWith('{') && /^[A-Za-z0-9+/=\s_-]+$/.test(unquoted) && unquoted.length > 40) {
+    try {
+      const normalizedB64 = unquoted.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+      const decoded = Buffer.from(normalizedB64, 'base64').toString('utf8').trim();
+      if (decoded.startsWith('{')) candidates.push(decoded);
+    } catch {
+      // ignore base64 decode errors
+    }
+  }
+
+  for (const candidate of candidates) {
+    try {
+      let parsed: unknown = JSON.parse(candidate);
+      if (typeof parsed === 'string') {
+        parsed = JSON.parse(parsed);
+      }
+      if (parsed && typeof parsed === 'object') {
+        return parsed as Partial<ServiceAccountCreds>;
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+  return null;
+}
+
+function getGoogleSheetsConfigStatus(): SheetsConfigResult {
+  const rawId = process.env.GOOGLE_SPREADSHEET_ID?.trim() || DEFAULT_SPREADSHEET_ID;
+  const spreadsheetId = extractSpreadsheetId(rawId);
+  if (!spreadsheetId) {
+    return {
+      ok: false,
+      error:
+        'GOOGLE_SPREADSHEET_ID is invalid. Paste only the native Google Sheet ID (no extra text or quotes) and redeploy.',
+    };
+  }
+
+  const rawJson = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim() ?? '';
+  if (!rawJson) {
+    return {
+      ok: false,
+      error:
+        'Live digital card lookup is not configured yet: GOOGLE_SERVICE_ACCOUNT_JSON is missing on this deployment. Add it in Vercel Environment Variables and redeploy.',
+    };
+  }
+
+  const parsed = tryParseCredsObject(rawJson);
+  if (!parsed) {
+    return {
+      ok: false,
+      error:
+        'GOOGLE_SERVICE_ACCOUNT_JSON is set, but could not be parsed as valid JSON. Paste the full raw JSON file contents (without surrounding quotes) in Vercel and redeploy.',
+    };
+  }
+
+  const clientEmail = typeof parsed.client_email === 'string' ? parsed.client_email.trim() : '';
+  const privateKeyRaw = typeof parsed.private_key === 'string' ? parsed.private_key : '';
+  if (!clientEmail || !privateKeyRaw.trim()) {
+    return {
+      ok: false,
+      error:
+        'GOOGLE_SERVICE_ACCOUNT_JSON is missing client_email or private_key. Paste the complete Google Cloud service account key JSON and redeploy.',
+    };
+  }
+
+  const normalizedKey = privateKeyRaw
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\r\n/g, '\n')
+    .trim();
+
+  if (!normalizedKey.includes('BEGIN PRIVATE KEY')) {
+    return {
+      ok: false,
+      error:
+        'GOOGLE_SERVICE_ACCOUNT_JSON private_key is malformed (missing BEGIN PRIVATE KEY header). Copy the key JSON again and redeploy.',
+    };
+  }
+
+  return {
+    ok: true,
+    spreadsheetId,
+    creds: {
+      client_email: clientEmail,
+      private_key: normalizedKey,
+    },
+  };
 }
 
 function base64UrlEncode(input: string | Buffer): string {
@@ -469,12 +564,11 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     return;
   }
 
-  const cfg = getGoogleSheetsConfig();
-  if (!cfg) {
+  const cfg = getGoogleSheetsConfigStatus();
+  if (!cfg.ok) {
     sendJson(res, 503, {
       configured: false,
-      error:
-        'Live digital card lookup is not configured yet. Please add GOOGLE_SPREADSHEET_ID and GOOGLE_SERVICE_ACCOUNT_JSON to the server environment.',
+      error: cfg.error,
       cards: [],
     });
     return;
@@ -632,10 +726,22 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       count: matchedCards.length,
       cards: matchedCards,
     });
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    let safeError = 'Unable to load membership card details right now. Please try again shortly.';
+    if (msg.includes('(403)') || msg.toLowerCase().includes('permission')) {
+      safeError =
+        'Google Sheets denied access (403). Staff: share the connected Google Sheet as Viewer with the service account email.';
+    } else if (msg.includes('(404)') || msg.toLowerCase().includes('not found')) {
+      safeError =
+        'Connected Google Sheet was not found (404). Staff: verify GOOGLE_SPREADSHEET_ID in Vercel and redeploy.';
+    } else if (msg.toLowerCase().includes('authenticate')) {
+      safeError =
+        'Unable to authenticate with Google using GOOGLE_SERVICE_ACCOUNT_JSON. Staff: verify the key is active and redeploy.';
+    }
     sendJson(res, 500, {
       configured: true,
-      error: 'Unable to load membership card details right now. Please try again shortly.',
+      error: safeError,
       cards: [],
     });
   }

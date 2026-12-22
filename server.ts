@@ -251,6 +251,50 @@ let cachedToken: { token: string; expiresAt: number } | null = null;
 
 const DEFAULT_SPREADSHEET_ID = '1TN5fmIe-fw4O920s9I8uM-HOdvfEdyeOoND-bFX2iGc';
 
+function stripWrappingQuotes(value: string): string {
+  const trimmed = value.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+      (trimmed.startsWith('`') && trimmed.endsWith('`')))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function tryParseCredsObject(raw: string): Partial<ServiceAccountCreds> | null {
+  const candidates: string[] = [];
+  const base = raw.trim();
+  const unquoted = stripWrappingQuotes(base);
+  candidates.push(base);
+  if (unquoted !== base) candidates.push(unquoted);
+  candidates.push(unquoted.replace(/\r?\n/g, '\\n'));
+  if (unquoted.includes('\\"')) {
+    candidates.push(unquoted.replace(/\\"/g, '"'));
+  }
+  if (!unquoted.startsWith('{') && /^[A-Za-z0-9+/=\s_-]+$/.test(unquoted) && unquoted.length > 40) {
+    try {
+      const normalizedB64 = unquoted.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+      const decoded = Buffer.from(normalizedB64, 'base64').toString('utf8').trim();
+      if (decoded.startsWith('{')) candidates.push(decoded);
+    } catch {
+      // ignore
+    }
+  }
+  for (const candidate of candidates) {
+    try {
+      let parsed: unknown = JSON.parse(candidate);
+      if (typeof parsed === 'string') parsed = JSON.parse(parsed);
+      if (parsed && typeof parsed === 'object') return parsed as Partial<ServiceAccountCreds>;
+    } catch {
+      // try next candidate
+    }
+  }
+  return null;
+}
+
 function getGoogleSheetsConfig(): {
   spreadsheetId: string;
   creds: ServiceAccountCreds;
@@ -262,19 +306,27 @@ function getGoogleSheetsConfig(): {
   const spreadsheetId = extractSpreadsheetId(rawId);
   if (!spreadsheetId) return null;
 
-  try {
-    const parsed = JSON.parse(rawJson) as Partial<ServiceAccountCreds>;
-    if (!parsed.client_email || !parsed.private_key) return null;
-    return {
-      spreadsheetId,
-      creds: {
-        client_email: parsed.client_email,
-        private_key: parsed.private_key.replace(/\\n/g, '\n'),
-      },
-    };
-  } catch {
-    return null;
-  }
+  const parsed = tryParseCredsObject(rawJson);
+  if (!parsed) return null;
+
+  const clientEmail = typeof parsed.client_email === 'string' ? parsed.client_email.trim() : '';
+  const privateKeyRaw = typeof parsed.private_key === 'string' ? parsed.private_key : '';
+  if (!clientEmail || !privateKeyRaw.trim()) return null;
+
+  const normalizedKey = privateKeyRaw
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\r\n/g, '\n')
+    .trim();
+  if (!normalizedKey.includes('BEGIN PRIVATE KEY')) return null;
+
+  return {
+    spreadsheetId,
+    creds: {
+      client_email: clientEmail,
+      private_key: normalizedKey,
+    },
+  };
 }
 
 function base64UrlEncode(input: string | Buffer): string {

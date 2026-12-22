@@ -144,7 +144,8 @@ export function PublicCardView() {
           setUnconfigured(true);
           setCards([]);
           setErrorMessage(
-            'Live phone/ID lookup is not connected yet. Please open the shareable digital card link sent by Slide & Glide - Kids Play & Party Area, Nagarbhavi. (Staff: add GOOGLE_SERVICE_ACCOUNT_JSON on the server to enable live lookups.)'
+            data.error ||
+              'Live phone/ID lookup is not connected yet. Please open the shareable digital card link sent by Slide & Glide - Kids Play & Party Area, Nagarbhavi. (Staff: add GOOGLE_SERVICE_ACCOUNT_JSON on the server and redeploy.)'
           );
           return;
         }
