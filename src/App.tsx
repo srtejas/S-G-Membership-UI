@@ -95,15 +95,14 @@ import { MagicShowInvitesView } from './components/MagicShowInvitesView';
 
 type ActiveView =
   | 'dashboard'
-  | 'search'
-  | 'active'
-  | 'expired'
-  | 'birthdays'
   | 'customers'
+  | 'birthdays'
   | 'magicshow'
   | 'cards'
   | 'plans'
   | 'log';
+
+type DashboardSection = 'overview' | 'search' | 'active' | 'expired';
 
 const ACTIVE_SHEET_STORAGE_KEY = 'sg_active_spreadsheet_id_v2';
 const AUTO_EXPIRE_STORAGE_KEY = 'sg_auto_expire_on_sync';
@@ -134,6 +133,7 @@ export default function App() {
   const [recentLogs, setRecentLogs] = useState<SessionLogEntry[]>([]);
 
   const [currentView, setCurrentView] = useState<ActiveView>('dashboard');
+  const [dashboardSection, setDashboardSection] = useState<DashboardSection>('overview');
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
   const [memberFormMode, setMemberFormMode] = useState<MemberFormMode | null>(null);
   const [birthdayFormMode, setBirthdayFormMode] = useState<BirthdayFormMode | null>(null);
@@ -674,7 +674,8 @@ export default function App() {
               await loadWorkbook(freshToken, workbookMeta.spreadsheetId);
             });
             setMemberFormMode(null);
-            setCurrentView('active');
+            setCurrentView('dashboard');
+            setDashboardSection('active');
             showToast(`Renewed ${payload.data.name}`);
           } catch (err) {
             handleAuthFailure(err);
@@ -1021,16 +1022,10 @@ export default function App() {
   const viewTitle =
     currentView === 'dashboard'
       ? 'Dashboard'
-      : currentView === 'search'
-      ? 'Member Search'
-      : currentView === 'active'
-      ? 'Active Members'
-      : currentView === 'expired'
-      ? 'Expired Members'
-      : currentView === 'birthdays'
-      ? 'Birthday Enquiries'
       : currentView === 'customers'
       ? 'Customer Information'
+      : currentView === 'birthdays'
+      ? 'Birthday Enquiries'
       : currentView === 'magicshow'
       ? 'Magic Show Invites'
       : currentView === 'cards'
@@ -1166,69 +1161,23 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => setCurrentView('search')}
+                onClick={() => setCurrentView('customers')}
                 className={`flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  currentView === 'search'
+                  currentView === 'customers'
                     ? 'bg-white text-[#1E1B7A] shadow-xs'
                     : 'text-[#554D6B] hover:bg-white/70 hover:text-[#1E1B7A]'
                 }`}
               >
                 <span className="flex items-center gap-2.5">
-                  <Search
+                  <BookUser
                     className={`h-4 w-4 ${
-                      currentView === 'search' ? 'text-[#DB2777]' : 'text-[#736A8A]'
+                      currentView === 'customers' ? 'text-[#DB2777]' : 'text-[#736A8A]'
                     }`}
                   />
-                  <span>Member Search</span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setCurrentView('active')}
-                className={`flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  currentView === 'active'
-                    ? 'bg-white text-[#1E1B7A] shadow-xs'
-                    : 'text-[#554D6B] hover:bg-white/70 hover:text-[#1E1B7A]'
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Users
-                    className={`h-4 w-4 ${
-                      currentView === 'active' ? 'text-[#DB2777]' : 'text-[#736A8A]'
-                    }`}
-                  />
-                  <span>Active Members</span>
+                  <span>Customers</span>
                 </span>
                 <span className="ml-3 font-mono text-xs text-[#736A8A] tabular-nums">
-                  {activeMembers.length}
-                  {expiredActionCount > 0 && (
-                    <span className="ml-1 font-semibold text-[#DC2626]">
-                      ({expiredActionCount}!)
-                    </span>
-                  )}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setCurrentView('expired')}
-                className={`flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  currentView === 'expired'
-                    ? 'bg-white text-[#1E1B7A] shadow-xs'
-                    : 'text-[#554D6B] hover:bg-white/70 hover:text-[#1E1B7A]'
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Archive
-                    className={`h-4 w-4 ${
-                      currentView === 'expired' ? 'text-[#DB2777]' : 'text-[#736A8A]'
-                    }`}
-                  />
-                  <span>Expired Members</span>
-                </span>
-                <span className="ml-3 font-mono text-xs text-[#736A8A] tabular-nums">
-                  {expiredMembers.length}
+                  {customerContacts.length}
                 </span>
               </button>
 
@@ -1251,28 +1200,6 @@ export default function App() {
                 </span>
                 <span className="ml-3 font-mono text-xs text-[#736A8A] tabular-nums">
                   {openBirthdayCount}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setCurrentView('customers')}
-                className={`flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  currentView === 'customers'
-                    ? 'bg-white text-[#1E1B7A] shadow-xs'
-                    : 'text-[#554D6B] hover:bg-white/70 hover:text-[#1E1B7A]'
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <BookUser
-                    className={`h-4 w-4 ${
-                      currentView === 'customers' ? 'text-[#DB2777]' : 'text-[#736A8A]'
-                    }`}
-                  />
-                  <span>Customers</span>
-                </span>
-                <span className="ml-3 font-mono text-xs text-[#736A8A] tabular-nums">
-                  {customerContacts.length}
                 </span>
               </button>
 
@@ -1580,7 +1507,6 @@ export default function App() {
           ) : (
             <div className="space-y-6">
               {currentView !== 'dashboard' &&
-                currentView !== 'search' &&
                 currentView !== 'birthdays' &&
                 currentView !== 'customers' &&
                 currentView !== 'magicshow' &&
@@ -1622,88 +1548,182 @@ export default function App() {
               )}
 
               {currentView === 'dashboard' && (
-                <DashboardView
-                  activeMembers={activeMembers}
-                  plans={plans}
-                  loading={loadingWorkbook}
-                  onLogSession={(member) => setLoggingMember(member)}
-                  onOpenCard={(member) =>
-                    setWhatsappState({ member, justLogged: false })
-                  }
-                  onMoveToExpired={handleMoveToExpiredRequest}
-                  onMoveAllOverdue={handleMoveAllOverdueRequest}
-                  onOpenActiveLedger={() => setCurrentView('active')}
-                  onAddMember={() =>
-                    setMemberFormMode({
-                      kind: 'add',
-                      suggestedId: generateMemberId(activeMembers, expiredMembers),
-                    })
-                  }
-                />
-              )}
+                <div className="space-y-6">
+                  {/* Inner Dashboard Navigation: Overview, Member Search, Active & Expired */}
+                  <div
+                    className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E6DFEF] bg-white p-1.5"
+                    role="tablist"
+                    aria-label="Dashboard sections"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={dashboardSection === 'overview'}
+                      onClick={() => setDashboardSection('overview')}
+                      className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        dashboardSection === 'overview'
+                          ? 'bg-[#1E1B7A] text-white'
+                          : 'text-[#554D6B] hover:bg-[#F6F2FA] hover:text-[#1E1B7A]'
+                      }`}
+                    >
+                      <BarChart3 className="h-3.5 w-3.5" />
+                      <span>Overview</span>
+                    </button>
 
-              {currentView === 'search' && (
-                <MemberSearchView
-                  activeMembers={activeMembers}
-                  expiredMembers={expiredMembers}
-                  plans={plans}
-                  loading={loadingWorkbook}
-                  onLogSession={(member) => setLoggingMember(member)}
-                  onOpenCard={(member) =>
-                    setWhatsappState({ member, justLogged: false })
-                  }
-                  onEditActive={(member) => setMemberFormMode({ kind: 'edit', member })}
-                  onMoveToExpired={handleMoveToExpiredRequest}
-                  onRenewExpired={(expiredMember) =>
-                    setMemberFormMode({ kind: 'renew', expiredMember })
-                  }
-                  onFollowUpExpired={(member) =>
-                    setFollowupState({ members: [member], justMoved: false })
-                  }
-                  onEditExpired={(member) => setEditingExpiredMember(member)}
-                  onAddMember={() =>
-                    setMemberFormMode({
-                      kind: 'add',
-                      suggestedId: generateMemberId(activeMembers, expiredMembers),
-                    })
-                  }
-                  onShowToast={showToast}
-                />
-              )}
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={dashboardSection === 'search'}
+                      onClick={() => setDashboardSection('search')}
+                      className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        dashboardSection === 'search'
+                          ? 'bg-[#1E1B7A] text-white'
+                          : 'text-[#554D6B] hover:bg-[#F6F2FA] hover:text-[#1E1B7A]'
+                      }`}
+                    >
+                      <Search className="h-3.5 w-3.5" />
+                      <span>Member Search</span>
+                    </button>
 
-              {currentView === 'active' && (
-                <ActiveMembersTable
-                  members={activeMembers}
-                  plans={plans}
-                  loading={loadingWorkbook}
-                  onLogSession={(member) => setLoggingMember(member)}
-                  onOpenWhatsApp={(member) =>
-                    setWhatsappState({ member, justLogged: false })
-                  }
-                  onEditMember={(member) => setMemberFormMode({ kind: 'edit', member })}
-                  onMoveToExpired={handleMoveToExpiredRequest}
-                  onMoveAllOverdue={handleMoveAllOverdueRequest}
-                  onAddMember={() =>
-                    setMemberFormMode({
-                      kind: 'add',
-                      suggestedId: generateMemberId(activeMembers, expiredMembers),
-                    })
-                  }
-                />
-              )}
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={dashboardSection === 'active'}
+                      onClick={() => setDashboardSection('active')}
+                      className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        dashboardSection === 'active'
+                          ? 'bg-[#1E1B7A] text-white'
+                          : 'text-[#554D6B] hover:bg-[#F6F2FA] hover:text-[#1E1B7A]'
+                      }`}
+                    >
+                      <Users className="h-3.5 w-3.5" />
+                      <span>Active Members</span>
+                      <span
+                        className={`font-mono text-[11px] tabular-nums ${
+                          dashboardSection === 'active' ? 'text-white/85' : 'text-[#736A8A]'
+                        }`}
+                      >
+                        {activeMembers.length}
+                        {expiredActionCount > 0 && (
+                          <span
+                            className={`ml-1 font-semibold ${
+                              dashboardSection === 'active' ? 'text-[#FDE047]' : 'text-[#DC2626]'
+                            }`}
+                          >
+                            ({expiredActionCount}!)
+                          </span>
+                        )}
+                      </span>
+                    </button>
 
-              {currentView === 'expired' && (
-                <ExpiredMembersTable
-                  members={expiredMembers}
-                  loading={loadingWorkbook}
-                  onEditMember={(member) => setEditingExpiredMember(member)}
-                  onFollowUpMember={(member) =>
-                    setFollowupState({ members: [member], justMoved: false })
-                  }
-                  onRenewMember={(expiredMember) =>
-                    setMemberFormMode({ kind: 'renew', expiredMember })
-                  }
-                />
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={dashboardSection === 'expired'}
+                      onClick={() => setDashboardSection('expired')}
+                      className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        dashboardSection === 'expired'
+                          ? 'bg-[#1E1B7A] text-white'
+                          : 'text-[#554D6B] hover:bg-[#F6F2FA] hover:text-[#1E1B7A]'
+                      }`}
+                    >
+                      <Archive className="h-3.5 w-3.5" />
+                      <span>Expired Members</span>
+                      <span
+                        className={`font-mono text-[11px] tabular-nums ${
+                          dashboardSection === 'expired' ? 'text-white/85' : 'text-[#736A8A]'
+                        }`}
+                      >
+                        {expiredMembers.length}
+                      </span>
+                    </button>
+                  </div>
+
+                  {dashboardSection === 'overview' && (
+                    <DashboardView
+                      activeMembers={activeMembers}
+                      plans={plans}
+                      loading={loadingWorkbook}
+                      onLogSession={(member) => setLoggingMember(member)}
+                      onOpenCard={(member) =>
+                        setWhatsappState({ member, justLogged: false })
+                      }
+                      onMoveToExpired={handleMoveToExpiredRequest}
+                      onMoveAllOverdue={handleMoveAllOverdueRequest}
+                      onOpenActiveLedger={() => setDashboardSection('active')}
+                      onAddMember={() =>
+                        setMemberFormMode({
+                          kind: 'add',
+                          suggestedId: generateMemberId(activeMembers, expiredMembers),
+                        })
+                      }
+                    />
+                  )}
+
+                  {dashboardSection === 'search' && (
+                    <MemberSearchView
+                      activeMembers={activeMembers}
+                      expiredMembers={expiredMembers}
+                      plans={plans}
+                      loading={loadingWorkbook}
+                      onLogSession={(member) => setLoggingMember(member)}
+                      onOpenCard={(member) =>
+                        setWhatsappState({ member, justLogged: false })
+                      }
+                      onEditActive={(member) => setMemberFormMode({ kind: 'edit', member })}
+                      onMoveToExpired={handleMoveToExpiredRequest}
+                      onRenewExpired={(expiredMember) =>
+                        setMemberFormMode({ kind: 'renew', expiredMember })
+                      }
+                      onFollowUpExpired={(member) =>
+                        setFollowupState({ members: [member], justMoved: false })
+                      }
+                      onEditExpired={(member) => setEditingExpiredMember(member)}
+                      onAddMember={() =>
+                        setMemberFormMode({
+                          kind: 'add',
+                          suggestedId: generateMemberId(activeMembers, expiredMembers),
+                        })
+                      }
+                      onShowToast={showToast}
+                    />
+                  )}
+
+                  {dashboardSection === 'active' && (
+                    <ActiveMembersTable
+                      members={activeMembers}
+                      plans={plans}
+                      loading={loadingWorkbook}
+                      onLogSession={(member) => setLoggingMember(member)}
+                      onOpenWhatsApp={(member) =>
+                        setWhatsappState({ member, justLogged: false })
+                      }
+                      onEditMember={(member) => setMemberFormMode({ kind: 'edit', member })}
+                      onMoveToExpired={handleMoveToExpiredRequest}
+                      onMoveAllOverdue={handleMoveAllOverdueRequest}
+                      onAddMember={() =>
+                        setMemberFormMode({
+                          kind: 'add',
+                          suggestedId: generateMemberId(activeMembers, expiredMembers),
+                        })
+                      }
+                    />
+                  )}
+
+                  {dashboardSection === 'expired' && (
+                    <ExpiredMembersTable
+                      members={expiredMembers}
+                      loading={loadingWorkbook}
+                      onEditMember={(member) => setEditingExpiredMember(member)}
+                      onFollowUpMember={(member) =>
+                        setFollowupState({ members: [member], justMoved: false })
+                      }
+                      onRenewMember={(expiredMember) =>
+                        setMemberFormMode({ kind: 'renew', expiredMember })
+                      }
+                    />
+                  )}
+                </div>
               )}
 
               {currentView === 'birthdays' && (
