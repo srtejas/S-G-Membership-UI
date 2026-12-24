@@ -496,139 +496,7 @@ export function MagicShowInvitesView({
         </div>
       </div>
 
-      {/* Invite Poster & Editable Message Composer */}
-      <section className="grid grid-cols-1 gap-6 rounded-xl border border-[#E6DFEF] bg-white p-5 lg:grid-cols-12">
-        {/* Poster Image Column */}
-        <div className="flex flex-col gap-3 lg:col-span-4">
-          <div className="overflow-hidden rounded-xl border border-[#E6DFEF] bg-[#FCFAFD]">
-            <img
-              src={MAGIC_SHOW_POSTER_PATH}
-              alt="Christmas Special Live Magic Show at Slide & Glide — 25th Dec, 4:30 PM to 6:00 PM, ₹350 per Kid"
-              className="h-auto w-full object-contain"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => void handleCopyImageClick()}
-              disabled={!posterReady}
-              className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-[#8B5CF6]/35 bg-[#F6F2FA] px-3 py-1.5 text-xs font-medium text-[#1E1B7A] transition-colors hover:bg-[#EDE6F5] disabled:opacity-50"
-            >
-              {imageCopiedFlag ? (
-                <Check className="h-3.5 w-3.5 text-[#0F766E]" />
-              ) : (
-                <ClipboardCopy className="h-3.5 w-3.5 text-[#6D28D9]" />
-              )}
-              <span>{imageCopiedFlag ? 'Copied!' : 'Copy Image'}</span>
-            </button>
-
-            <a
-              href={MAGIC_SHOW_POSTER_PATH}
-              download="Magic show invitation.jpg"
-              className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-[#E6DFEF] bg-white px-3 py-1.5 text-xs font-medium text-[#1F1A38] transition-colors hover:bg-[#FCFAFD]"
-            >
-              <Download className="h-3.5 w-3.5 text-[#554D6B]" />
-              <span>Download</span>
-            </a>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleCopyPosterLink}
-            className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-[#E6DFEF] bg-[#FCFAFD] px-3 py-1.5 text-xs font-medium text-[#554D6B] transition-colors hover:text-[#1E1B7A]"
-          >
-            <Link2 className="h-3.5 w-3.5" />
-            <span>Copy Direct Poster Link</span>
-          </button>
-        </div>
-
-        {/* Message Template Column */}
-        <div className="flex flex-col justify-between gap-4 lg:col-span-8">
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="flex items-center gap-2 font-display text-base font-semibold text-[#1E1B7A]">
-                <Sparkles className="h-4 w-4 text-[#DB2777]" />
-                <span>Christmas Special — Live Magic Show</span>
-              </h2>
-              <button
-                type="button"
-                onClick={() => setMessageTemplate(DEFAULT_MAGIC_SHOW_TEMPLATE)}
-                className="inline-flex items-center gap-1 rounded-md border border-[#E6DFEF] bg-white px-2.5 py-1 text-xs font-medium text-[#554D6B] hover:text-[#1E1B7A]"
-              >
-                <RotateCcw className="h-3 w-3" />
-                <span>Reset Text</span>
-              </button>
-            </div>
-            <p className="mt-1 text-xs text-[#554D6B]">
-              Uses the <strong>Greetings from Slide &amp; Glide - Kids Play &amp; Party Area</strong>{' '}
-              greeting with no customer names. The invite poster link stays attached below
-              automatically.
-            </p>
-
-            <label htmlFor="magic-show-template" className="mt-3 block text-xs font-medium text-[#554D6B]">
-              WhatsApp Message Template
-            </label>
-            <textarea
-              id="magic-show-template"
-              rows={12}
-              value={messageTemplate}
-              onChange={(e) => setMessageTemplate(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-[#E6DFEF] bg-[#FCFAFD] px-3 py-2.5 text-xs leading-relaxed text-[#1F1A38] focus:border-[#8B5CF6] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#8B5CF6]/20"
-            />
-
-            <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs text-[#1F1A38]">
-              <input
-                type="checkbox"
-                checked={includePosterLink}
-                onChange={(e) => setIncludePosterLink(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-[#D4CBE0] text-[#DB2777] focus:ring-[#8B5CF6]"
-              />
-              <span>Include clickable poster image link inside the WhatsApp message</span>
-            </label>
-          </div>
-
-          {/* Honest How-It-Works Note */}
-          <div className="rounded-lg border border-[#14B8A6]/30 bg-[#14B8A6]/[0.06] px-4 py-3 text-xs leading-relaxed text-[#1F1A38]">
-            <p className="font-semibold text-[#0F766E]">How image attachment works on WhatsApp</p>
-            <p className="mt-1 text-[#554D6B]">
-              WhatsApp links (<code className="font-mono">wa.me</code>) only pre-fill text—so each{' '}
-              <strong>WhatsApp</strong> click below automatically{' '}
-              <strong>copies the invite image to your clipboard</strong> and opens the chat with the
-              message ready. Just press <strong>Ctrl+V</strong> (or{' '}
-              <strong>⌘+V</strong>) inside WhatsApp to attach the poster and send.
-              {canShareFiles && (
-                <>
-                  {' '}
-                  On this device you can also tap <strong>Share + Image</strong> to hand both the
-                  actual image and message directly to WhatsApp in one tap.
-                </>
-              )}
-            </p>
-          </div>
-
-          {/* Live Preview */}
-          <div className="rounded-lg border border-[#E6DFEF] bg-[#FCFAFD] p-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium uppercase tracking-wide text-[#736A8A]">
-                Message Preview
-              </span>
-              <button
-                type="button"
-                onClick={handleCopyMessageSample}
-                className="text-[11px] font-medium text-[#6D28D9] hover:underline"
-              >
-                Copy Message
-              </button>
-            </div>
-            <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-[#1F1A38]">
-              {buildMessage()}
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* Recipients List */}
+      {/* Recipients List (Sending Details Moved Up) */}
       <section className="overflow-hidden rounded-xl border border-[#E6DFEF] bg-white">
         <div className="space-y-3 border-b border-[#E6DFEF] px-5 py-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -853,6 +721,138 @@ export function MagicShowInvitesView({
               )}
             </tbody>
           </table>
+        </div>
+      </section>
+
+      {/* Invite Poster & Editable Message Composer */}
+      <section className="grid grid-cols-1 gap-6 rounded-xl border border-[#E6DFEF] bg-white p-5 lg:grid-cols-12">
+        {/* Poster Image Column */}
+        <div className="flex flex-col gap-3 lg:col-span-4">
+          <div className="overflow-hidden rounded-xl border border-[#E6DFEF] bg-[#FCFAFD]">
+            <img
+              src={MAGIC_SHOW_POSTER_PATH}
+              alt="Christmas Special Live Magic Show at Slide & Glide — 25th Dec, 4:30 PM to 6:00 PM, ₹350 per Kid"
+              className="h-auto w-full object-contain"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => void handleCopyImageClick()}
+              disabled={!posterReady}
+              className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-[#8B5CF6]/35 bg-[#F6F2FA] px-3 py-1.5 text-xs font-medium text-[#1E1B7A] transition-colors hover:bg-[#EDE6F5] disabled:opacity-50"
+            >
+              {imageCopiedFlag ? (
+                <Check className="h-3.5 w-3.5 text-[#0F766E]" />
+              ) : (
+                <ClipboardCopy className="h-3.5 w-3.5 text-[#6D28D9]" />
+              )}
+              <span>{imageCopiedFlag ? 'Copied!' : 'Copy Image'}</span>
+            </button>
+
+            <a
+              href={MAGIC_SHOW_POSTER_PATH}
+              download="Magic show invitation.jpg"
+              className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-[#E6DFEF] bg-white px-3 py-1.5 text-xs font-medium text-[#1F1A38] transition-colors hover:bg-[#FCFAFD]"
+            >
+              <Download className="h-3.5 w-3.5 text-[#554D6B]" />
+              <span>Download</span>
+            </a>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleCopyPosterLink}
+            className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-[#E6DFEF] bg-[#FCFAFD] px-3 py-1.5 text-xs font-medium text-[#554D6B] transition-colors hover:text-[#1E1B7A]"
+          >
+            <Link2 className="h-3.5 w-3.5" />
+            <span>Copy Direct Poster Link</span>
+          </button>
+        </div>
+
+        {/* Message Template Column */}
+        <div className="flex flex-col justify-between gap-4 lg:col-span-8">
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2 font-display text-base font-semibold text-[#1E1B7A]">
+                <Sparkles className="h-4 w-4 text-[#DB2777]" />
+                <span>Christmas Special — Live Magic Show</span>
+              </h2>
+              <button
+                type="button"
+                onClick={() => setMessageTemplate(DEFAULT_MAGIC_SHOW_TEMPLATE)}
+                className="inline-flex items-center gap-1 rounded-md border border-[#E6DFEF] bg-white px-2.5 py-1 text-xs font-medium text-[#554D6B] hover:text-[#1E1B7A]"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>Reset Text</span>
+              </button>
+            </div>
+            <p className="mt-1 text-xs text-[#554D6B]">
+              Uses the <strong>Greetings from Slide &amp; Glide - Kids Play &amp; Party Area</strong>{' '}
+              greeting with no customer names. The invite poster link stays attached below
+              automatically.
+            </p>
+
+            <label htmlFor="magic-show-template" className="mt-3 block text-xs font-medium text-[#554D6B]">
+              WhatsApp Message Template
+            </label>
+            <textarea
+              id="magic-show-template"
+              rows={12}
+              value={messageTemplate}
+              onChange={(e) => setMessageTemplate(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-[#E6DFEF] bg-[#FCFAFD] px-3 py-2.5 text-xs leading-relaxed text-[#1F1A38] focus:border-[#8B5CF6] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#8B5CF6]/20"
+            />
+
+            <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs text-[#1F1A38]">
+              <input
+                type="checkbox"
+                checked={includePosterLink}
+                onChange={(e) => setIncludePosterLink(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-[#D4CBE0] text-[#DB2777] focus:ring-[#8B5CF6]"
+              />
+              <span>Include clickable poster image link inside the WhatsApp message</span>
+            </label>
+          </div>
+
+          {/* Honest How-It-Works Note */}
+          <div className="rounded-lg border border-[#14B8A6]/30 bg-[#14B8A6]/[0.06] px-4 py-3 text-xs leading-relaxed text-[#1F1A38]">
+            <p className="font-semibold text-[#0F766E]">How image attachment works on WhatsApp</p>
+            <p className="mt-1 text-[#554D6B]">
+              WhatsApp links (<code className="font-mono">wa.me</code>) only pre-fill text—so each{' '}
+              <strong>WhatsApp</strong> click above automatically{' '}
+              <strong>copies the invite image to your clipboard</strong> and opens the chat with the
+              message ready. Just press <strong>Ctrl+V</strong> (or{' '}
+              <strong>⌘+V</strong>) inside WhatsApp to attach the poster and send.
+              {canShareFiles && (
+                <>
+                  {' '}
+                  On this device you can also tap <strong>Share + Image</strong> to hand both the
+                  actual image and message directly to WhatsApp in one tap.
+                </>
+              )}
+            </p>
+          </div>
+
+          {/* Live Preview */}
+          <div className="rounded-lg border border-[#E6DFEF] bg-[#FCFAFD] p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium uppercase tracking-wide text-[#736A8A]">
+                Message Preview
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyMessageSample}
+                className="text-[11px] font-medium text-[#6D28D9] hover:underline"
+              >
+                Copy Message
+              </button>
+            </div>
+            <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-[#1F1A38]">
+              {buildMessage()}
+            </p>
+          </div>
         </div>
       </section>
     </div>

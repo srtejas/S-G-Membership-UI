@@ -12,12 +12,14 @@ import {
   FileSpreadsheet,
   History,
   LogOut,
+  Menu,
   Plus,
   RefreshCw,
   Search,
   SlidersHorizontal,
   Sparkles,
   Users,
+  X,
 } from 'lucide-react';
 import {
   ActiveMember,
@@ -59,7 +61,6 @@ import {
   saveMagicShowSentStatus,
   savePlansAndTemplate,
   SheetsAuthError,
-  syncCustomersToSheet,
   updateActiveMember,
   updateBirthdayEnquiry,
   updateExpiredMember,
@@ -153,6 +154,8 @@ export default function App() {
   } | null>(null);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [showAccountMenu, setShowAccountMenu] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const [autoExpireOnSync, setAutoExpireOnSync] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
     return localStorage.getItem(AUTO_EXPIRE_STORAGE_KEY) !== 'false';
@@ -161,6 +164,24 @@ export default function App() {
   const workbookMetaRef = useRef<WorkbookMeta | null>(null);
   const autoExpireOnSyncRef = useRef(autoExpireOnSync);
   const autoExpiringRef = useRef(false);
+
+  useEffect(() => {
+    if (!showAccountMenu) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setShowAccountMenu(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowAccountMenu(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showAccountMenu]);
 
   useEffect(() => {
     workbookMetaRef.current = workbookMeta;
@@ -944,81 +965,6 @@ export default function App() {
     });
   };
 
-  const handleBulkSyncCustomers = (
-    entries: Array<{ name: string; phone: string }>,
-    label: string
-  ) => {
-    const token = requireToken();
-    if (!token || !workbookMeta || entries.length === 0) return;
-
-    const existingDigits = new Set(
-      customerContacts
-        .map((c) => extractIndianLocalDigits(c.phone))
-        .filter((d) => d.length === 10)
-    );
-    const batchSeen = new Set<string>();
-    let uniqueCount = 0;
-    let duplicateCount = 0;
-    for (const entry of entries) {
-      const digits = extractIndianLocalDigits(entry.phone);
-      if (!entry.name.trim() || digits.length !== 10) continue;
-      if (existingDigits.has(digits) || batchSeen.has(digits)) {
-        duplicateCount += 1;
-        continue;
-      }
-      batchSeen.add(digits);
-      uniqueCount += 1;
-    }
-
-    if (uniqueCount === 0) {
-      showToast('All valid contacts are already in Customer Information');
-      return;
-    }
-
-    const creatingTab = workbookMeta.missingTabs.includes('Customer Information');
-    setConfirmRequest({
-      title: creatingTab
-        ? `Create Customer Information tab & insert ${uniqueCount} contacts?`
-        : `Insert ${uniqueCount} unique contacts into Customer Information?`,
-      description: `This syncs contacts from ${label} into the 2-column "Customer Information" tab (Name & Contact Number) while filtering out duplicates.`,
-      details: [
-        `Target sheet: ${workbookMeta.title}`,
-        creatingTab
-          ? 'Creates new tab: Customer Information (Name, Contact Number)'
-          : `Appends to tab: ${workbookMeta.tabs.customerTitle}`,
-        `Unique new contacts to insert: ${uniqueCount}`,
-        duplicateCount > 0
-          ? `Duplicates skipped automatically: ${duplicateCount}`
-          : 'Re-checks live sheet rows for duplicates before writing',
-      ],
-      confirmLabel: creatingTab ? 'Create Tab & Insert' : 'Insert Unique Contacts',
-      onConfirm: async () => {
-        try {
-          const result = await runWithToken(token, async (freshToken) => {
-            const res = await syncCustomersToSheet(freshToken, workbookMeta, entries);
-            await loadWorkbook(freshToken, workbookMeta.spreadsheetId, {
-              skipAutoExpire: true,
-            });
-            return res;
-          });
-          showToast(
-            `Inserted ${result.addedCount} unique contact${
-              result.addedCount === 1 ? '' : 's'
-            }` +
-              (result.skippedDuplicates > 0
-                ? ` (${result.skippedDuplicates} duplicate${
-                    result.skippedDuplicates === 1 ? '' : 's'
-                  } skipped)`
-                : '')
-          );
-        } catch (err) {
-          handleAuthFailure(err);
-          throw err;
-        }
-      },
-    });
-  };
-
   const viewTitle =
     currentView === 'dashboard'
       ? 'Dashboard'
@@ -1120,26 +1066,155 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#FCFAFD] text-[#1F1A38] lg:flex">
       {/* Left Workspace Sidebar */}
-      <aside className="flex flex-col justify-between border-b border-[#E6DFEF] bg-[#F6F2FA] px-4 py-5 lg:min-h-screen lg:w-[252px] lg:shrink-0 lg:border-b-0 lg:border-r">
+      <aside className="flex flex-col border-b border-[#E6DFEF] bg-[#F6F2FA] px-4 py-3 lg:min-h-screen lg:w-[252px] lg:shrink-0 lg:border-b-0 lg:border-r lg:py-5">
         <div>
-          <div className="flex items-center justify-center rounded-xl border border-[#E6DFEF] bg-white px-3 py-3">
-            {!logoError ? (
-              <img
-                src={LOGO_SRC}
-                alt="Slide & Glide"
-                referrerPolicy="no-referrer"
-                onError={() => setLogoError(true)}
-                className="h-24 w-auto object-contain"
-              />
-            ) : (
-              <span className="font-display text-lg font-bold tracking-tight text-[#1E1B7A] whitespace-nowrap">
-                Slide &amp; Glide
-              </span>
-            )}
+          <div className="flex items-center gap-2.5">
+            <div ref={accountMenuRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowAccountMenu((prev) => !prev)}
+                aria-label="Google Sheet and account menu"
+                aria-expanded={showAccountMenu}
+                aria-haspopup="true"
+                className={`relative inline-flex h-10 w-10 items-center justify-center rounded-xl border transition-colors ${
+                  showAccountMenu
+                    ? 'border-[#8B5CF6]/50 bg-white text-[#1E1B7A] shadow-xs'
+                    : 'border-[#E6DFEF] bg-white text-[#554D6B] hover:border-[#8B5CF6]/40 hover:text-[#1E1B7A]'
+                }`}
+              >
+                {showAccountMenu ? (
+                  <X className="h-4.5 w-4.5" />
+                ) : (
+                  <Menu className="h-4.5 w-4.5" />
+                )}
+                {workbookMeta && !showAccountMenu && (
+                  <span
+                    className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[#14B8A6]"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+
+              {showAccountMenu && (
+                <div
+                  role="menu"
+                  aria-label="Google Sheet and account details"
+                  className="absolute left-0 top-12 z-40 w-72 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-[#E6DFEF] bg-white p-4 shadow-lg"
+                >
+                  {workbookMeta && (
+                    <div className="space-y-2 border-b border-[#E6DFEF] pb-3">
+                      <div>
+                        <p className="text-xs font-medium text-[#736A8A]">
+                          Connected Google Sheet
+                        </p>
+                        <p
+                          className="mt-0.5 truncate text-xs font-medium text-[#1F1A38]"
+                          title={workbookMeta.title}
+                        >
+                          {workbookMeta.title}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3 text-xs">
+                        <a
+                          href={workbookMeta.spreadsheetUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => setShowAccountMenu(false)}
+                          className="inline-flex items-center gap-1 font-medium text-[#0F766E] hover:underline"
+                        >
+                          <span>Open Sheet</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                        <span className="text-[#D4CBE0]" aria-hidden="true">
+                          ·
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowWorkbookPicker((prev) => !prev);
+                            setShowAccountMenu(false);
+                          }}
+                          className="font-medium text-[#554D6B] hover:text-[#1E1B7A]"
+                        >
+                          {showWorkbookPicker ? 'Back to Ledger' : 'Switch'}
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const url = `${window.location.origin}/?sheet=${encodeURIComponent(
+                            workbookMeta.spreadsheetId
+                          )}`;
+                          void navigator.clipboard
+                            ?.writeText(url)
+                            .then(() =>
+                              showToast('Copied multi-device app link with this Sheet ID')
+                            )
+                            .catch(() =>
+                              showToast(`Sheet ID: ${workbookMeta.spreadsheetId}`)
+                            );
+                          setShowAccountMenu(false);
+                        }}
+                        className="text-[11px] font-medium text-[#6D28D9] hover:underline"
+                      >
+                        Copy link for another device
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="truncate text-xs text-[#554D6B]"
+                      title={user?.email ?? ''}
+                    >
+                      {user?.email ?? 'Staff account'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAccountMenu(false);
+                        void handleSignOut();
+                      }}
+                      title="Sign out or switch Google account"
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[#554D6B] transition-colors hover:bg-[#F6F2FA] hover:text-[#1E1B7A] whitespace-nowrap shrink-0"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      <span>Sign out</span>
+                    </button>
+                  </div>
+
+                  <div className="pt-0.5">
+                    <a
+                      href="/privacy"
+                      onClick={() => setShowAccountMenu(false)}
+                      className="text-[11px] font-medium text-[#736A8A] hover:text-[#1E1B7A] hover:underline"
+                    >
+                      Privacy Policy
+                    </a>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-1 items-center justify-center rounded-xl border border-[#E6DFEF] bg-white px-3 py-2 lg:py-3">
+              {!logoError ? (
+                <img
+                  src={LOGO_SRC}
+                  alt="Slide & Glide"
+                  referrerPolicy="no-referrer"
+                  onError={() => setLogoError(true)}
+                  className="h-12 w-auto object-contain lg:h-20"
+                />
+              ) : (
+                <span className="font-display text-lg font-bold tracking-tight text-[#1E1B7A] whitespace-nowrap">
+                  Slide &amp; Glide
+                </span>
+              )}
+            </div>
           </div>
 
           {workbookMeta && !showWorkbookPicker && (
-            <nav className="mt-5 flex flex-row gap-1 overflow-x-auto lg:flex-col" aria-label="Primary">
+            <nav className="mt-3 flex flex-row gap-1 overflow-x-auto lg:mt-5 lg:flex-col" aria-label="Primary">
               <button
                 type="button"
                 onClick={() => setCurrentView('dashboard')}
@@ -1220,9 +1295,6 @@ export default function App() {
                   />
                   <span>Magic Show</span>
                 </span>
-                <span className="ml-3 text-[10px] font-semibold uppercase tracking-wide text-[#DB2777]">
-                  25 Dec
-                </span>
               </button>
 
               <button
@@ -1287,80 +1359,6 @@ export default function App() {
             </nav>
           )}
         </div>
-
-        <div className="mt-6 space-y-3 border-t border-[#E6DFEF] pt-4">
-          {workbookMeta && (
-            <div className="px-2">
-              <p className="text-xs font-medium text-[#736A8A]">Connected Google Sheet</p>
-              <p
-                className="mt-0.5 truncate text-xs font-medium text-[#1F1A38]"
-                title={workbookMeta.title}
-              >
-                {workbookMeta.title}
-              </p>
-              <div className="mt-2 flex items-center gap-3 text-xs">
-                <a
-                  href={workbookMeta.spreadsheetUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-medium text-[#0F766E] hover:underline"
-                >
-                  <span>Open Sheet</span>
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-                <span className="text-[#D4CBE0]" aria-hidden="true">
-                  ·
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowWorkbookPicker((prev) => !prev)}
-                  className="font-medium text-[#554D6B] hover:text-[#1E1B7A]"
-                >
-                  {showWorkbookPicker ? 'Back to Ledger' : 'Switch'}
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const url = `${window.location.origin}/?sheet=${encodeURIComponent(
-                    workbookMeta.spreadsheetId
-                  )}`;
-                  void navigator.clipboard
-                    ?.writeText(url)
-                    .then(() => showToast('Copied multi-device app link with this Sheet ID'))
-                    .catch(() => showToast(`Sheet ID: ${workbookMeta.spreadsheetId}`));
-                }}
-                className="mt-2 text-[11px] font-medium text-[#6D28D9] hover:underline"
-              >
-                Copy link for another device
-              </button>
-            </div>
-          )}
-
-          <div className="flex items-center justify-between gap-2 px-2 pt-1">
-            <span className="truncate text-xs text-[#554D6B]" title={user?.email ?? ''}>
-              {user?.email ?? 'Staff account'}
-            </span>
-            <button
-              type="button"
-              onClick={handleSignOut}
-              title="Sign out or switch Google account"
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[#554D6B] transition-colors hover:bg-white hover:text-[#1E1B7A] whitespace-nowrap shrink-0"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>Sign out</span>
-            </button>
-          </div>
-
-          <div className="px-2">
-            <a
-              href="/privacy"
-              className="text-[11px] font-medium text-[#736A8A] hover:text-[#1E1B7A] hover:underline"
-            >
-              Privacy Policy
-            </a>
-          </div>
-        </div>
       </aside>
 
       {/* Main Content Canvas */}
@@ -1392,19 +1390,21 @@ export default function App() {
                 <span>Sync Sheet</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() =>
-                  setMemberFormMode({
-                    kind: 'add',
-                    suggestedId: generateMemberId(activeMembers, expiredMembers),
-                  })
-                }
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[#DB2777] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#BE185D] whitespace-nowrap shrink-0"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Add Member</span>
-              </button>
+              {currentView !== 'customers' && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMemberFormMode({
+                      kind: 'add',
+                      suggestedId: generateMemberId(activeMembers, expiredMembers),
+                    })
+                  }
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[#DB2777] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#BE185D] whitespace-nowrap shrink-0"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add Member</span>
+                </button>
+              )}
             </div>
           )}
         </header>
@@ -1749,15 +1749,10 @@ export default function App() {
               {currentView === 'customers' && (
                 <CustomerInfoView
                   contacts={customerContacts}
-                  activeMembers={activeMembers}
-                  expiredMembers={expiredMembers}
-                  birthdayEnquiries={birthdayEnquiries}
                   loading={loadingWorkbook}
                   missingCustomerTab={workbookMeta.missingTabs.includes('Customer Information')}
                   onInitializeTabs={handleRequestInitializeTabs}
                   onAddCustomer={handleAddCustomer}
-                  onSyncEntries={handleBulkSyncCustomers}
-                  onOpenMagicShowInvites={() => setCurrentView('magicshow')}
                 />
               )}
 
