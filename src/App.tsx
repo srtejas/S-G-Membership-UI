@@ -17,7 +17,6 @@ import {
   RefreshCw,
   Search,
   SlidersHorizontal,
-  Sparkles,
   Users,
   X,
 } from 'lucide-react';
@@ -58,7 +57,6 @@ import {
   logMemberSession,
   moveMembersToExpired,
   renewExpiredMember,
-  saveMagicShowSentStatus,
   savePlansAndTemplate,
   SheetsAuthError,
   updateActiveMember,
@@ -92,13 +90,11 @@ import { SessionLogView } from './components/SessionLogView';
 import { DigitalCardsHubView } from './components/DigitalCardsHubView';
 import { MemberSearchView } from './components/MemberSearchView';
 import { CustomerInfoView } from './components/CustomerInfoView';
-import { MagicShowInvitesView } from './components/MagicShowInvitesView';
 
 type ActiveView =
   | 'dashboard'
   | 'customers'
   | 'birthdays'
-  | 'magicshow'
   | 'cards'
   | 'plans'
   | 'log';
@@ -130,7 +126,6 @@ export default function App() {
   const [whatsappTemplate, setWhatsappTemplate] = useState(DEFAULT_WHATSAPP_TEMPLATE);
   const [expiryTemplate, setExpiryTemplate] = useState(DEFAULT_EXPIRY_WHATSAPP_TEMPLATE);
   const [followupEmail, setFollowupEmail] = useState(DEFAULT_FOLLOWUP_EMAIL);
-  const [magicShowSentDigits, setMagicShowSentDigits] = useState<string[] | null>(null);
   const [recentLogs, setRecentLogs] = useState<SessionLogEntry[]>([]);
 
   const [currentView, setCurrentView] = useState<ActiveView>('dashboard');
@@ -290,7 +285,6 @@ export default function App() {
         setWhatsappTemplate(data.whatsappTemplate);
         setExpiryTemplate(data.expiryTemplate);
         setFollowupEmail(data.followupEmail);
-        setMagicShowSentDigits(data.magicShowSentDigits);
         setRecentLogs(data.recentLogs);
         cacheActiveDigitalCards(data.activeMembers, data.plans);
         setShowWorkbookPicker(false);
@@ -368,7 +362,6 @@ export default function App() {
     setExpiredMembers([]);
     setBirthdayEnquiries([]);
     setCustomerContacts([]);
-    setMagicShowSentDigits(null);
     setRecentLogs([]);
     setSyncError(null);
   };
@@ -382,32 +375,6 @@ export default function App() {
     }
     return token;
   }, []);
-
-  const handleSaveMagicShowSent = useCallback(
-    async (sentDigits: string[]) => {
-      const token = requireToken();
-      if (!token || !workbookMeta) return;
-      try {
-        const saved = await runWithToken(token, (freshToken) =>
-          saveMagicShowSentStatus(freshToken, workbookMeta, sentDigits)
-        );
-        setMagicShowSentDigits(saved);
-        showToast(
-          `Saved ${saved.length} sent invite${saved.length === 1 ? '' : 's'} to Google Sheet`
-        );
-      } catch (err) {
-        if (!handleAuthFailure(err)) {
-          showToast(
-            err instanceof Error
-              ? err.message
-              : 'Could not save Magic Show progress to Google Sheet.'
-          );
-        }
-        throw err;
-      }
-    },
-    [handleAuthFailure, requireToken, runWithToken, showToast, workbookMeta]
-  );
 
   const ensureTokenAsync = useCallback(async (): Promise<string | null> => {
     const current = getAccessToken();
@@ -972,8 +939,6 @@ export default function App() {
       ? 'Customer Information'
       : currentView === 'birthdays'
       ? 'Birthday Enquiries'
-      : currentView === 'magicshow'
-      ? 'Magic Show Invites'
       : currentView === 'cards'
       ? 'Digital Cards'
       : currentView === 'plans'
@@ -1280,25 +1245,6 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => setCurrentView('magicshow')}
-                className={`flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  currentView === 'magicshow'
-                    ? 'bg-white text-[#1E1B7A] shadow-xs'
-                    : 'text-[#554D6B] hover:bg-white/70 hover:text-[#1E1B7A]'
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Sparkles
-                    className={`h-4 w-4 ${
-                      currentView === 'magicshow' ? 'text-[#DB2777]' : 'text-[#736A8A]'
-                    }`}
-                  />
-                  <span>Magic Show</span>
-                </span>
-              </button>
-
-              <button
-                type="button"
                 onClick={() => setCurrentView('cards')}
                 className={`flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
                   currentView === 'cards'
@@ -1509,7 +1455,6 @@ export default function App() {
               {currentView !== 'dashboard' &&
                 currentView !== 'birthdays' &&
                 currentView !== 'customers' &&
-                currentView !== 'magicshow' &&
                 currentView !== 'cards' && (
                 <div className="grid grid-cols-2 divide-y divide-[#E6DFEF] overflow-hidden rounded-xl border border-[#E6DFEF] bg-white sm:grid-cols-4 sm:divide-x sm:divide-y-0">
                   <div className="px-5 py-4">
@@ -1753,18 +1698,6 @@ export default function App() {
                   missingCustomerTab={workbookMeta.missingTabs.includes('Customer Information')}
                   onInitializeTabs={handleRequestInitializeTabs}
                   onAddCustomer={handleAddCustomer}
-                />
-              )}
-
-              {currentView === 'magicshow' && (
-                <MagicShowInvitesView
-                  customerContacts={customerContacts}
-                  activeMembers={activeMembers}
-                  expiredMembers={expiredMembers}
-                  birthdayEnquiries={birthdayEnquiries}
-                  sheetSentDigits={magicShowSentDigits}
-                  onSaveSentToSheet={handleSaveMagicShowSent}
-                  onShowToast={showToast}
                 />
               )}
 

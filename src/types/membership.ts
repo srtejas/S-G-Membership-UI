@@ -111,7 +111,6 @@ export interface LedgerPayload {
   whatsappTemplate: string;
   expiryTemplate: string;
   followupEmail: string;
-  magicShowSentDigits: string[] | null;
   recentLogs: SessionLogEntry[];
 }
 
